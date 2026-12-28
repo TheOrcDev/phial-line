@@ -1,0 +1,248 @@
+/// One round: the wand in the middle, the potions it throws, the train they fly into, and how it ends.
+/// Places are on the table, metres; heights are the picture's business.
+namespace game
+
+/// Metres a second.
+const THROW: f32 = 21.0
+/// Distance from the wand's gimbal to the floating potion at its tip, metres.
+const WAND_TIP: f32 = 1.30
+/// So near the middles of two potions have to come to touch. A little less than two bulbs, so that one can shoot through a gap.
+const TOUCH: f32 = 0.52
+/// Steps between two throws.
+const RELOAD: u32 = 14
+/// Farther off than this a potion is gone.
+priv const EDGE_X: f32 = 9.0
+priv const EDGE_Z: f32 = 7.0
+
+@derive(Copy)
+struct Shot { at: kit.Vec3, way: kit.Vec3, color: u32, born: u32 }
+
+/// Where a potion was taken in, for the picture: it slides from there to its place on the rails.
+@derive(Copy)
+struct Landed { id: u32, from: kit.Vec3, when: u32 }
+
+@derive(Copy, Eq)
+enum End { None, Won, Lost }
+
+struct Round {
+    level: u32
+    seed: u64
+    track: Track
+    wand: kit.Vec3
+    train: Train
+    shots: Vec<Shot>
+    landed: Vec<Landed>
+    /// Those that burst in the last two seconds.
+    gone: Vec<Gone>
+    /// Shots that left the table in the last step: place and colour.
+    missed_now: Vec<(kit.Vec3, u32)>
+    /// Which way the wand points, one metre long.
+    aim: kit.Vec3 = kit.AHEAD
+    now: u32 = 0
+    next: u32 = 0
+    draws: u32 = 0
+    wait: u32 = 0
+    ticks: u32 = 0
+    thrown: u32 = 0
+    missed: u32 = 0
+    longest: u32 = 0
+    /// The step of the last throw and the last swap, 0 for never.
+    threw: u32 = 0
+    swapped: u32 = 0
+    end: End = End.None
+    /// The step in which it ended.
+    ended: u32 = 0
+}
+
+fn round(n: u32, seed: u64) -> Round {
+    let l = level(n)
+    let track = l.track()
+    // each level has its own train
+    let own = seed ^ std.rand.splitmix_mix(n.to_u64() + 1)
+    let t = train(own, l.count, l.colors, l.pairs, l.pace, l.opens * track.long)
+    let r = Round { level: n, seed: own, wand: l.wand, track, train: t, shots: [], landed: [], gone: [], missed_now: [] }
+    r.now = r.draw_one()
+    // on level 1 start holding the colour of the first pair near the head, so the opening shot bursts right away
+    if n == 0 && r.train.cars.len() >= 2 {
+        let k = r.train.cars.len() - 1
+        let stop = if k > 14 { k - 14 } else { 1 }
+        while k >= stop {
+            if r.train.cars[k].color == r.train.cars[k - 1].color { r.now = r.train.cars[k].color ; break }
+            if k == 1 { break }
+            k -= 1
+        }
+    }
+    r.next = r.draw_one()
+    r
+}
+
+priv fn Round.draw_one(mut r: Round) -> u32 {
+    r.draws += 1
+    r.train.deal(r.seed, r.draws)
+}
+
+/// Points the wand at a place on the table. One right on the wand changes nothing.
+fn Round.point(mut r: Round, to: kit.Vec3) {
+    let way = to.minus(r.wand).level()
+    if way.length() > 0.3 { r.aim = way.unit() }
+}
+/// Turns it, radians. More than 0 is to the left.
+fn Round.turn(mut r: Round, by: f32) { r.aim = r.aim.turned(by).unit_or(kit.AHEAD) }
+
+/// Whether it can throw right now.
+fn Round.ready(r: Round) -> bool { r.end == .None && r.wait == 0 && !r.train.cars.is_empty() }
+
+fn Round.throw(mut r: Round) -> bool {
+    if !r.ready() { return false }
+    let start = r.wand.plus(r.aim.times(WAND_TIP))
+    r.shots.push(Shot { at: start, way: r.aim, color: r.now, born: r.ticks + 1 })
+    r.now = r.next
+    r.next = r.draw_one()
+    r.wait = RELOAD
+    r.thrown += 1
+    r.threw = r.ticks + 1
+    true
+}
+/// The potion at the tip and the one that waits change places.
+fn Round.swap(mut r: Round) -> bool {
+    if r.end != .None || r.now == r.next { return false }
+    let was = r.now
+    r.now = r.next
+    r.next = was
+    r.swapped = r.ticks + 1
+    true
+}
+
+fn Round.step(mut r: Round) {
+    r.ticks += 1
+    r.missed_now.clear()
+    if r.wait > 0 { r.wait -= 1 }
+    let ticks = r.ticks
+    r.gone.retain { g => ticks < g.when + 120 }
+    r.landed.retain { l => ticks < l.when + 30 }
+    if r.end == .Lost { r.train.pour(r.track.long) ; r.keep_gone() ; r.fly(false) ; return }
+    r.train.roll(r.track.long)
+    r.keep_gone()
+    r.fly(true)
+    if r.end == .Won { return }
+    if r.train.cars.is_empty() { r.finish(.Won) ; return }
+    if r.train.front() >= r.track.long { r.finish(.Lost) ; return }
+    // a colour that is no longer on the rails is of no use to anybody
+    if !r.train.has(r.now) { r.now = r.draw_one() }
+    if !r.train.has(r.next) { r.next = r.draw_one() }
+}
+priv fn Round.finish(mut r: Round, how: End) { r.end = how ; r.ended = r.ticks }
+priv fn Round.keep_gone(mut r: Round) {
+    for g in r.train.gone {
+        r.gone.push(Gone { when: r.ticks, ..g })
+        r.longest = std.num.max(r.longest, g.combo)
+    }
+}
+
+/// All that is in the air goes on. `takes`: whether the train still takes in what hits it.
+priv fn Round.fly(mut r: Round, takes: bool) {
+    let left: Vec<Shot> = []
+    for k in 0..r.shots.len() {
+        let s = r.shots[k]
+        let long = THROW * kit.STEP
+        if takes {
+            if r.first_hit(s, long) is .Some(h) {
+                let c = r.train.cars[h.0]
+                let place = s.at.plus(s.way.times(h.1))
+                // on which side of its middle it was touched
+                let ahead = place.minus(r.track.at(c.at)).dot(r.track.way(c.at)) > 0.0
+                let id = r.train.take(h.0, ahead, s.color)
+                r.landed.push(Landed { id, from: place, when: r.ticks })
+                continue
+            }
+        }
+        let to = s.at.plus(s.way.times(long))
+        if to.x.abs() > EDGE_X || to.z.abs() > EDGE_Z {
+            if takes { r.missed += 1 ; r.missed_now.push((to, s.color)) }
+            continue
+        }
+        left.push(Shot { at: to, ..s })
+    }
+    r.shots = left
+}
+
+/// The midpoint of the foremost open pair matching `r.now`, for the opening aim on level 1.
+fn Round.opening_pair(r: Round) -> Option<kit.Vec3> {
+    if r.train.cars.len() < 2 { return .None }
+    let k = r.train.cars.len() - 1
+    while k >= 1 {
+        let (a, b) = (r.train.cars[k - 1], r.train.cars[k])
+        if a.color == r.now && b.color == r.now && r.train.coupled(k) && !r.track.is_hidden(a.at) && !r.track.is_hidden(b.at) {
+            return .Some(r.track.at(a.at).mix(r.track.at(b.at), 0.5))
+        }
+        k -= 1
+    }
+    .None
+}
+
+/// Which potion on the rails a flying one touches first on its next `long` metres: its number, and how far that is.
+fn Round.first_hit(r: Round, s: Shot, long: f32) -> Option<(u64, f32)> {
+    let best: Option<(u64, f32)> = .None
+    let nearest = long
+    for i in 0..r.train.cars.len() {
+        let c = r.train.cars[i]
+        if r.track.is_hidden(c.at) { continue }
+        let d = r.track.at(c.at).minus(s.at).level()
+        let along = d.dot(s.way)
+        // it flies away from one that lies behind it
+        if along <= 0.0 { continue }
+        let beside = d.dot(d) - along * along
+        if beside >= TOUCH * TOUCH { continue }
+        let far = (along - (TOUCH * TOUCH - beside).sqrt()).max(0.0)
+        if far <= nearest { nearest = far ; best = .Some((i, far)) }
+    }
+    best
+}
+
+/// What the wand points at: metres from the wand's middle to where a thrown potion would touch. None: over the edge.
+fn Round.target(r: Round) -> Option<(u64, f32)> {
+    let start = r.wand.plus(r.aim.times(WAND_TIP))
+    match r.first_hit(Shot { at: start, way: r.aim, color: r.now, born: 0 }, 20.0) {
+        .Some((i, far)) => .Some((i, far + WAND_TIP))
+        .None => .None
+    }
+}
+
+/// 0 while all is well, 1 when the head is at the cauldron.
+fn Round.danger(r: Round) -> f32 { ((r.train.front() / r.track.long - 0.72) / 0.28).clamp(0.0, 1.0) }
+/// How much of the train is gone, 0 to 1.
+fn Round.done(r: Round) -> f32 {
+    let all = level(r.level).count.to_f32()
+    (1.0 - r.train.cars.len().to_f32() / all).clamp(0.0, 1.0)
+}
+
+/// Where a simple player would point now, and whether to swap first: at the potion that brings the most, for one of the two colours at
+/// hand. Aims slightly ahead of the moving potion when it is rolling forward.
+fn Round.advice(r: Round) -> (kit.Vec3, bool) {
+    let (best, at, swap) = (-100.0f32, r.wand.plus(r.aim), false)
+    for turn in 0..2u32 {
+        let color = if turn == 0 { r.now } else { r.next }
+        for i in 0..r.train.cars.len() {
+            let c = r.train.cars[i]
+            if r.track.is_hidden(c.at) { continue }
+            let lead = ((r.track.at(c.at).far_from(r.wand) - WAND_TIP).max(0.0) / THROW) * c.speed.max(0.0)
+            let place = r.track.at((c.at + lead).min(r.track.long))
+            let way = place.minus(r.wand).level().unit_or(kit.AHEAD)
+            // only what nothing stands before
+            let start = r.wand.plus(way.times(WAND_TIP))
+            let .Some(h) = r.first_hit(Shot { at: start, way, color, born: 0 }, 20.0) else { continue }
+            if h.0 != i { continue }
+            let (a, b) = r.train.alike(i)
+            let many = (b - a + 1).to_f32()
+            // prefer completing a burst (2+ alike), then building a pair (1 alike); avoid breaking pairs when dumping
+            let match_score = if c.color == color {
+                if many >= 2.0 { 30.0 + 5.0 * many + 6.0 * c.at / r.track.long } else { 12.0 + 4.0 * c.at / r.track.long }
+            } else {
+                (if many >= 2.0 { -8.0 } else { 0.0 }) - 2.0 * c.at / r.track.long
+            }
+            let worth = match_score - (if turn == 1 { 0.5 } else { 0.0 })
+            if worth > best { best = worth ; at = place ; swap = turn == 1 }
+        }
+    }
+    (at, swap)
+}

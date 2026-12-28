@@ -1,0 +1,262 @@
+/// The train of potions: how it rolls, takes in a potion that was shot, bursts, and closes its gaps. Only numbers along the
+/// track; nothing in here knows about places or pictures.
+///
+/// The first in the list is the last on the rails, right before the engine; the last is the head, nearest to the cauldron.
+namespace game
+
+/// From the middle of one cradle to the middle of the next, metres.
+const GAP: f32 = 0.72
+/// So many alike burst.
+const ALIKE: u64 = 3
+/// Steps until a potion that was shot in has its whole place.
+const SQUEEZE: f32 = 8.0
+/// How fast a part is drawn back to its like: initial tug, acceleration, and cap, metres a second.
+const DRAWN_START: f32 = 2.4
+const DRAWN: f32 = 26.0
+const DRAWN_MOST: f32 = 11.5
+/// Steps the engine stands still after two parts have met.
+const HALT: u32 = 18
+/// Closer than this two cradles are coupled, metres over their distance.
+priv const LOOSE: f32 = 0.02
+
+@derive(Copy)
+struct Potion {
+    /// Its own number for as long as the round lasts, so that the picture knows it again.
+    id: u32
+    color: u32
+    /// Metres from the start of the track.
+    at: f32
+    /// 0 when it was just shot in, 1 once it has its whole place.
+    room: f32 = 1.0
+    /// How fast it and all that hangs on it is drawn back right now, metres a second.
+    back: f32 = 0.0
+    /// Signed speed along the track in the last step, metres a second (< 0 while drawn back, 0 when waiting).
+    speed: f32 = 0.0
+}
+
+/// A potion that burst, or fell into the cauldron.
+@derive(Copy)
+struct Gone { id: u32, color: u32, at: f32, when: u32, combo: u32, fell: bool }
+
+struct Train {
+    cars: Vec<Potion>
+    /// Where the engine is, counted like a cradle.
+    engine: f32
+    speed: f32 = 0.0
+    /// Its own speed on the open track, metres a second.
+    pace: f32
+    /// It hurries in until its head has got so far; from then on it never hurries again.
+    opens: f32
+    opened: bool = false
+    halt: u32 = 0
+    ticks: u32 = 0
+    made: u32
+    /// How many times in a row the last burst chain went.
+    combo: u32 = 0
+    /// Live combo of the chain currently pulling; resets to 0 once no gap is pulling and nothing is squeezing.
+    priv active_combo: u32 = 0
+    score: u32 = 0
+    /// What happened in the last step, for sounds and pictures.
+    gone: Vec<Gone>
+    met: u32 = 0
+    met_at: Vec<f32>
+}
+
+/// All potions of a round stand ready before the start of the track, where nobody sees them. No more than two alike in a
+/// row, so none bursts without a shot. `pairs`: how often one is like the one before, 0 to 1.
+fn train(seed: u64, count: u32, colors: u32, pairs: f32, pace: f32, opens: f32) -> Train {
+    let r = kit.dice(seed, "train")
+    let colors = std.num.max(colors, 2)
+    // from the head backwards, as they come out
+    let row: Vec<u32> = []
+    for i in 0..count.to_u64() {
+        let like = r.unit_f32() < pairs
+        let other = r.below(colors.to_u64() - 1).to_u32()
+        if i == 0 { row.push(other) ; continue }
+        let last = row[i - 1]
+        let third = i >= 2 && row[i - 2] == last
+        row.push(if like && !third { last } else { (last + 1 + other) % colors })
+    }
+    let cars: Vec<Potion> = []
+    for i in 0..count {
+        let from_head = count - 1 - i
+        cars.push(Potion { id: i, color: row[from_head.to_u64()], at: -GAP * (from_head.to_f32() + 0.5) })
+    }
+    Train { cars, engine: -GAP * (count.to_f32() + 0.5), pace, opens, made: count, gone: [], met_at: [] }
+}
+
+/// How far the middles of number i - 1 and i are apart when they touch. Before number 0 there is the engine.
+fn Train.apart(t: Train, i: u64) -> f32 {
+    let before = if i == 0 { 1.0f32 } else { t.cars[i - 1].room }
+    GAP * 0.5 * (before + t.cars[i].room)
+}
+/// How much track is free between i - 1 and i. 0 when they touch.
+fn Train.free(t: Train, i: u64) -> f32 {
+    let before = if i == 0 { t.engine } else { t.cars[i - 1].at }
+    (t.cars[i].at - before - t.apart(i)).max(0.0)
+}
+fn Train.coupled(t: Train, i: u64) -> bool { t.free(i) <= LOOSE }
+/// The head of the part that i is in.
+fn Train.head_of(t: Train, i: u64) -> u64 {
+    let k = i
+    while k + 1 < t.cars.len() && t.coupled(k + 1) { k += 1 }
+    k
+}
+/// How far the foremost potion has got. Nothing on the rails: as far back as there is.
+fn Train.front(t: Train) -> f32 { if t.cars.is_empty() { -1000.0 } else { t.cars[t.cars.len() - 1].at } }
+fn Train.has(t: Train, color: u32) -> bool { for c in t.cars { if c.color == color { return true } } ; false }
+
+/// Number i and all those of its colour that hang together with it: first and last.
+fn Train.alike(t: Train, i: u64) -> (u64, u64) {
+    let (a, b) = (i, i)
+    while a > 0 && t.coupled(a) && t.cars[a - 1].color == t.cars[i].color { a -= 1 }
+    while b + 1 < t.cars.len() && t.coupled(b + 1) && t.cars[b + 1].color == t.cars[i].color { b += 1 }
+    (a, b)
+}
+
+/// One step. `long`: where the track ends.
+fn Train.roll(mut t: Train, long: f32) {
+    t.ticks += 1
+    t.gone.clear()
+    t.met = 0
+    t.met_at.clear()
+    if t.cars.is_empty() {
+        // once all potions are gone, the engine rolls briskly along the line and stops short of the cauldron
+        let want = if t.engine < long - 1.0 { t.pace * 2.4 } else { 0.0 }
+        t.drive(want)
+        return
+    }
+
+    let prev: Vec<f32> = [c.at for c in t.cars]
+    let was_free: Vec<bool> = [i > 0 && !t.coupled(i) for i in 0..t.cars.len()]
+    // those that were shot in get their place
+    let ripe: Vec<u32> = []
+    for c in mut t.cars {
+        if c.room >= 1.0 { continue }
+        c.room = (c.room + 1.0 / SQUEEZE).min(1.0)
+        if c.room >= 1.0 { ripe.push(c.id) }
+    }
+    t.push(long)
+    let met = t.pull(was_free.view_of())
+    for k in 0..t.cars.len() { t.cars[k].speed = (t.cars[k].at - prev[k]) / kit.STEP }
+    for id in ripe { if t.number_of(id) is .Some(i) { t.burst(i, 1) } }
+    for id in met {
+        t.met += 1
+        t.halt = HALT
+        if t.number_of(id) is .Some(i) {
+            t.met_at.push(t.cars[i].at)
+            t.burst(i, t.active_combo + 1)
+        }
+    }
+    // end the live chain once nothing is squeezing in and no gap has alike on both sides
+    let squeezing = t.cars.any { c => c.room < 1.0 }
+    if !squeezing && !t.has_pull() { t.active_combo = 0 }
+}
+/// Whether any open gap currently has alike colours on both sides ready to pull.
+priv fn Train.has_pull(t: Train) -> bool {
+    for i in 1..std.num.max(t.cars.len(), 1) {
+        let (a, b) = (t.cars[i - 1], t.cars[i])
+        if !t.coupled(i) && a.color == b.color && a.room >= 1.0 && b.room >= 1.0 { return true }
+    }
+    false
+}
+/// Where the potion with this id stands in the list now.
+fn Train.number_of(t: Train, id: u32) -> Option<u64> { t.cars.view_of().find_index { c => c.id == id } }
+
+/// The engine's speed comes near `want` as fast as a small engine can.
+fn Train.drive(mut t: Train, want: f32) {
+    t.speed += (want - t.speed).clamp(-14.0 * kit.STEP, 9.0 * kit.STEP)
+    t.engine += t.speed * kit.STEP
+}
+/// The engine goes on and pushes what it touches; that pushes the next.
+fn Train.push(mut t: Train, long: f32) {
+    let head = t.front()
+    if head >= t.opens { t.opened = true }
+    let want = t.pace
+    // near the end it is a little slower, so that there is hope
+    if head > long * 0.85 { want *= 0.65 }
+    // it hurries in at the start, brings fresh potions out if the player clears back to the tunnel, and catches up across gaps
+    if !t.opened { want += ((t.opens - head) * 1.6).min(6.5) }
+    else if head < 6.0 && t.cars[0].at < 0.0 { want += ((6.0 - head) * 1.4).min(4.2) }
+    want += (t.free(0) * 3.0).min(6.0)
+    if t.halt > 0 { t.halt -= 1 ; want = 0.0 }
+    t.drive(want)
+    for i in 0..t.cars.len() {
+        let least = (if i == 0 { t.engine } else { t.cars[i - 1].at }) + t.apart(i)
+        if t.cars[i].at < least { t.cars[i].at = least }
+    }
+}
+/// Where both sides of a gap are alike, the part ahead is drawn back with a snap. Gives those that touched in this step.
+fn Train.pull(mut t: Train, was_free: [bool]) -> Vec<u32> {
+    let met: Vec<u32> = []
+    for i in 1..std.num.max(t.cars.len(), 1) {
+        let (a, b) = (t.cars[i - 1], t.cars[i])
+        let alike = a.color == b.color && a.room >= 1.0 && b.room >= 1.0
+        if t.coupled(i) {
+            // if push closed the last millimetres of a matching gap, it still counts as meeting
+            if was_free[i] && alike { met.push(b.id) }
+            t.cars[i].back = 0.0
+            continue
+        }
+        if !alike { t.cars[i].back = 0.0 ; continue }
+        let quick = (b.back.max(DRAWN_START) + DRAWN * kit.STEP).min(DRAWN_MOST)
+        let gap = t.free(i)
+        let raw = (quick * kit.STEP).min(gap)
+        // snap flush when within LOOSE so two cars never stop a hair apart
+        let way = if gap - raw <= LOOSE { gap } else { raw }
+        let head = t.head_of(i)
+        for k in i..=head { t.cars[k].at -= way }
+        t.cars[i].back = quick
+        if gap - raw <= LOOSE { t.cars[i].back = 0.0 ; met.push(b.id) }
+    }
+    met
+}
+/// Bursts number i with its like, if they are enough.
+fn Train.burst(mut t: Train, i: u64, combo: u32) {
+    let (a, b) = t.alike(i)
+    let many = b - a + 1
+    if many < ALIKE { return }
+    t.combo = combo
+    t.active_combo = combo
+    t.score += 10 * many.to_u32() * combo
+    for k in a..=b {
+        let c = t.cars[k]
+        t.gone.push(Gone { id: c.id, color: c.color, at: c.at, when: t.ticks, combo, fell: false })
+    }
+    for _ in a..=b { let _ = t.cars.remove(a) catch { _ => return } }
+}
+
+/// Takes in a potion beside number i: before it, seen from the start, or `ahead` of it. Gives its id.
+fn Train.take(mut t: Train, i: u64, ahead: bool, color: u32) -> u32 {
+    let c = t.cars[i]
+    let at = if ahead { c.at + GAP * 0.5 * c.room } else if i > 0 && t.coupled(i) { t.cars[i - 1].at + GAP * 0.5 * t.cars[i - 1].room } else { c.at - GAP * 0.5 * c.room }
+    let id = t.made
+    t.made += 1
+    t.cars.insert(if ahead { i + 1 } else { i }, Potion { id, color, at, room: 0.0 }) catch { _ => return id }
+    id
+}
+
+/// After the round is lost all of it rolls into the cauldron, faster and faster.
+fn Train.pour(mut t: Train, long: f32) {
+    t.ticks += 1
+    t.gone.clear()
+    t.met = 0
+    t.met_at.clear()
+    t.speed = (t.speed + 7.0 * kit.STEP).min(11.0)
+    t.engine += t.speed * kit.STEP
+    for c in mut t.cars { c.at += t.speed * kit.STEP ; c.speed = t.speed }
+    for c in t.cars { if c.at >= long { t.gone.push(Gone { id: c.id, color: c.color, at: long, when: t.ticks, combo: 0, fell: true }) } }
+    t.cars.retain { c => c.at < long }
+}
+
+/// The colour of the next potion to shoot: one that lies open on the rails, more often one of which there are many. So nobody
+/// gets a potion that is of no use any more. `draws`: which one it is in this round.
+fn Train.deal(t: Train, seed: u64, draws: u32) -> u32 {
+    let open = 0u64
+    for c in t.cars { if c.at >= 0.0 { open += 1 } }
+    let among = if open > 0 { open } else { t.cars.len() }
+    if among == 0 { return 0 }
+    let r = kit.dice(seed ^ std.rand.splitmix_mix(draws.to_u64()), "deal")
+    // the open ones are the last in the list
+    t.cars[t.cars.len() - among + r.below(among)].color
+}

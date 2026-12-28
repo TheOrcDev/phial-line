@@ -1,0 +1,97 @@
+/// The seam between what one plays and what one sees. The rules fill a `Scene` in every step; the picture reads it and
+/// nothing else, and never changes it. Whatever is not in here is one side's own business.
+///
+/// Rules, levels, aiming and the way through the game: `flow.blood` and what it uses. Everything one sees and hears: `show.blood` and its files.
+/// Places are metres on the table, y 0 is its top; 1 metre is 10 cm in the study.
+namespace game
+
+@derive(Copy, Eq, Show)
+enum Phase { Title, Playing, Paused, Won, Lost }
+
+/// A potion on the rails, or the engine.
+@derive(Copy)
+struct Rider {
+    /// Its own number for as long as the round lasts. The engine has none: 0.
+    id: u32 = 0
+    color: u32 = 0
+    /// Where its cradle stands: on the track, or on its way from where it was hit into its place. Without the rails' height.
+    at: kit.Vec3
+    /// Which way it looks, one metre long.
+    way: kit.Vec3
+    /// Metres along the track, and metres a second along it in this step; less than 0 while it is drawn back.
+    along: f32 = 0.0
+    speed: f32 = 0.0
+    /// Under books or in a chest: not drawn, and nothing hits it.
+    hidden: bool = false
+}
+
+/// A potion in the air. `born`: the `Scene.tick` in which it was thrown.
+@derive(Copy)
+struct Flying { at: kit.Vec3, way: kit.Vec3, color: u32, born: u32 }
+
+/// What happened in this very step, each told once. Places as in `Rider.at`.
+@derive(Copy)
+enum Event {
+    /// Phases and choices.
+    Began, Chose, Refused
+    Threw { color: u32 }
+    Swapped
+    /// A potion hit the train and is taken in under this id.
+    Landed { id: u32, at: kit.Vec3 }
+    /// One for each potion that bursts. `number` of `many`, along the track. `combo`: 1 for a plain burst.
+    Burst { id: u32, color: u32, at: kit.Vec3, way: kit.Vec3, combo: u32, number: u32, many: u32 }
+    /// Two parts of the train ran into each other here.
+    Met { at: kit.Vec3 }
+    /// Flew over the table's edge.
+    Missed { at: kit.Vec3, color: u32 }
+    /// Rolled into the cauldron after the round was lost.
+    Fell { color: u32 }
+    /// The whole train is gone, the head is at the cauldron.
+    Won, Lost
+}
+
+struct Scene {
+    phase: Phase
+    /// Steps since this phase began, and since the round began. Both stand still in a pause.
+    since: u32
+    tick: u32
+    level: u32
+    /// The level that is chosen on the title, and how many can be chosen.
+    choice: u32
+    open: u32
+    /// From the engine to the head.
+    potions: Vec<Rider>
+    engine: Rider
+    flying: Vec<Flying>
+    wand: kit.Vec3
+    /// One metre long.
+    aim: kit.Vec3
+    /// The colour at the wand's tip and the one that waits.
+    now: u32
+    next: u32
+    /// 0 right after a throw, 1 when it can throw again.
+    ready: f32
+    /// The id of the potion a throw would touch, and how far from the wand's middle that is, metres. None: over the edge.
+    target: Option<(u32, f32)>
+    /// Throws so far, and the longest combo.
+    thrown: u32
+    longest: u32
+    score: u32
+    best: u32
+    /// How many potions are left, and with how many it began.
+    left: u32
+    all: u32
+    /// 0 while all is well, 1 when the head is at the cauldron.
+    danger: f32
+    events: Vec<Event>
+}
+
+/// Where a level is seen from while it is played. Aiming goes by it, so it stands still. The picture may look from elsewhere
+/// on the title, in the first second of a round, and after its end.
+fn table_eye(_level: u32) -> kit.Camera { kit.camera(kit.vec3(0.0, 10.3, 8.6), kit.Vec3 {}, 34.0) }
+
+/// The three marks on the title, one for each level, as shares of the picture: -1 to 1, right and up, as the mouse has it. A mark is so
+/// large to each side.
+const MARK_X: f32 = 0.09
+const MARK_Y: f32 = 0.13
+fn level_mark(level: u32) -> (f32, f32) { (0.26 + 0.21 * level.to_f32(), -0.63) }

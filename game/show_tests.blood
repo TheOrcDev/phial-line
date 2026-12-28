@@ -1,0 +1,16 @@
+namespace game
+
+test "the waiting wagon has room on one side at least, wherever the wand points" {
+    for k in 0..360u32 {
+        let a = k.to_f32() * 0.017453292
+        let aim = kit.vec3(a.sin(), 0.0, a.cos())
+        assert aim.dot(tray_way(1.0)) <= TOO_NEAR || aim.dot(tray_way(-1.0)) <= TOO_NEAR
+    }
+}
+test "and where it stands the two bottles don't touch" {
+    for k in 0..360u32 {
+        let a = k.to_f32() * 0.017453292
+        let aim = kit.vec3(a.sin(), 0.0, a.cos())
+        for side in [1.0f32, -1.0] { if aim.dot(tray_way(side)) <= TOO_NEAR { assert aim.times(WAND_TIP).far_from(tray_way(side).times(1.14)) > 0.62 } }
+    }
+}

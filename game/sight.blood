@@ -1,0 +1,142 @@
+/// Where one looks from, and the words. Words stand free over quiet parts of the picture, few and large, without a panel.
+namespace game
+
+priv const PALE: u32 = 0xF3E3C3
+priv const GOLD: u32 = 0xF2BE5C
+
+/// Glides from one camera to the next, softly at both ends. `k` from 0 to 1.
+priv fn glide(a: kit.Camera, b: kit.Camera, k: f32) -> kit.Camera {
+    let s = k.clamp(0.0, 1.0)
+    a.mix(b, s * s * s * (s * (s * 6.0 - 15.0) + 10.0))
+}
+/// On the title: low over the table, the engine comes out of its tunnel with one potion of each colour before it. Words at the right.
+fn title_eye(time: f32) -> kit.Camera {
+    let sway = kit.vec3(0.10 * (time * 0.23).sin(), 0.04 * (time * 0.31).sin(), 0.0)
+    kit.camera_beside(kit.vec3(-1.5, 1.75, 1.9).plus(sway), kit.vec3(-3.6, 0.72, -3.0), 40.0, -0.32)
+}
+/// After a round. Jars and chest on the other tables are taller than what lies on the desk, so there it stands higher and looks over them.
+fn end_eye(level: u32, time: f32) -> kit.Camera {
+    if level == 0 { return title_eye(time) }
+    let sway = kit.vec3(0.10 * (time * 0.23).sin(), 0.04 * (time * 0.31).sin(), 0.0)
+    kit.camera_beside(kit.vec3(-1.5, 3.75, 2.6).plus(sway), kit.vec3(-3.6, 1.55, -3.0), 40.0, -0.32)
+}
+fn Study.eye(v: Study, s: Scene, time: f32) -> kit.Camera {
+    let table = table_eye(s.level)
+    let now = s.since.to_f32() / 60.0
+    match s.phase {
+        .Title => title_eye(time)
+        // a round begins on the title, or where the last one ended
+        .Playing => if s.tick < 100 && s.level == 0 { glide(title_eye(time), table, s.tick.to_f32() / 95.0) } else { table }
+        .Paused => table
+        // both ends look to the shelf, as the title does: there stands the sign that says how it went, and the engine rolls by alone, or the
+        // cauldron in front boils over
+        .Won => glide(table, end_eye(s.level, time), (now - 0.7) / 2.4)
+        .Lost => glide(table, end_eye(s.level, time), (now - 0.5) / 2.6)
+    }
+}
+
+/// Where a place is seen, in hundredths of the picture's height from its middle: right, down. None behind the camera. For 16:9, like all here.
+priv fn on_screen(from: kit.Camera, at: kit.Vec3) -> Option<(f32, f32)> {
+    let c = from.placed(16.0 / 9.0)
+    let d = at.minus(c.at)
+    let far = d.dot(c.ahead)
+    if far < 0.2 { return .None }
+    let one = 50.0 / (far * (c.lens * 0.5).tan())
+    .Some((d.dot(c.ahead.cross(c.up)) * one, -d.dot(c.up) * one))
+}
+/// A line with a dark, soft edge, so that it can be read on every ground.
+priv fn line(mut p: kit.Picture, corner: kit.Corner, x: f32, y: f32, size: f32, color: kit.Color, text: str) {
+    let dark = kit.rgb(0x120905).faded(0.55 * color.a.to_f32() / 255.0)
+    for (a, b) in [(0.035f32, 0.05f32), (-0.03, 0.03)] { p.words.text(corner, x + a * size, y + b * size * (if corner == .BottomLeft || corner == .Bottom || corner == .BottomRight { -1.0 } else { 1.0 }), size, dark, text) }
+    p.words.text(corner, x, y, size, color, text)
+}
+/// The mouse has -1 to 1 across a picture of 16:9.
+priv fn mouse_place(x: f32, y: f32) -> (f32, f32) { (x * 50.0 * 16.0 / 9.0, -y * 50.0) }
+
+fn Study.words(v: Study, s: Scene, mut p: kit.Picture) {
+    let (pale, gold) = (kit.rgb(PALE), kit.rgb(GOLD))
+    let now = s.since.to_f32() / 60.0
+    match s.phase {
+        .Title => {
+            let (x, _) = mouse_place(0.47, 0.0)
+            // the name stands on the shelf behind (room.blood), in brass; the page itself is called by it as well
+            line(mut p, .Middle, x, 45.8, 5.0, pale.mix(gold, 0.5 + 0.5 * (p.time * 2.4).sin()), "Click to begin")
+            marks(mut p, s)
+        }
+        .Playing => {
+            line(mut p, .TopLeft, 3.5, 3.0, 6.5, pale, "${s.score}")
+            if s.best > s.score { line(mut p, .TopLeft, 3.7, 10.5, 4.0, pale.faded(0.6), "best ${s.best}") }
+            corks(mut p, s)
+            if s.tick > 90 && s.tick < 330 {
+                let k = ((s.tick - 90).to_f32() / 30.0).min((330 - s.tick).to_f32() / 45.0).clamp(0.0, 1.0)
+                line(mut p, .Top, 0.0, 4.0, 5.5, pale.faded(k), level(s.level).name)
+            }
+            // only until it has been understood
+            if s.level == 0 && s.score == 0 && s.tick > 260 { line(mut p, .Bottom, -23.0, 3.2, 3.8, kit.rgb(0xE6CFA4).faded(((s.tick - 260).to_f32() / 40.0).min(1.0) * 0.95), "Three alike burst.   Click throws, right click swaps.") }
+            v.points(s, mut p)
+        }
+        .Paused => {
+            line(mut p, .Middle, 0.0, 25.0, 4.4, pale.faded(0.8), "P goes on   R begins again")
+        }
+        .Won => {
+            let k = ((now - 1.6) / 0.8).clamp(0.0, 1.0)
+            if k == 0.0 { v.points(s, mut p) ; return }
+            let (x, _) = mouse_place(0.47, 0.0)
+            let more = pale.mix(gold, 0.5 + 0.5 * (p.time * 2.4).sin()).faded(k)
+            let next = if s.level + 1 < LEVELS { "Click for ${level(s.level + 1).name}" } else { "Click to play again" }
+            // each table is free elsewhere: score, and what a click does
+            let (sx, sy, y): (f32, f32, f32) = if s.level == 0 { (x, 29.0f32, 45.0f32) } else if s.level == 1 { (-4.0f32, 22.5f32, 32.0f32) } else { (x - 30.0, 45.0f32, 45.0f32) }
+            line(mut p, .Middle, sx, sy, if s.level == 2 { 7.0f32 } else { 9.0 }, gold.faded(k), "${s.score}")
+            if s.score < s.best && s.level == 0 { line(mut p, .Middle, x, 37.0, 4.4, pale.faded(k * 0.8), "best ${s.best}") }
+            line(mut p, .Middle, if s.level == 1 { sx } else { x }, y, 5.2, more, next)
+        }
+        .Lost => {
+            let k = ((now - 1.4) / 0.8).clamp(0.0, 1.0)
+            if k == 0.0 { return }
+            let (x, _) = mouse_place(0.47, 0.0)
+            line(mut p, .Middle, x, 31.0, 5.6, pale.faded(k * 0.9), "${s.score} points")
+            line(mut p, .Middle, x, 45.0, 5.2, pale.mix(gold, 0.5 + 0.5 * (p.time * 2.4).sin()).faded(k), "Click to try again")
+        }
+    }
+}
+/// One mark for each level: a round seal with its number; the chosen one is larger and lit, one that isn't open yet is dark.
+priv fn marks(mut p: kit.Picture, s: Scene) {
+    let (pale, gold) = (kit.rgb(PALE), kit.rgb(GOLD))
+    for n in 0..LEVELS {
+        let (mx, my) = level_mark(n)
+        let (x, y) = mouse_place(mx, my)
+        let (open, chosen) = (n < s.open, n == s.choice)
+        let size = if chosen { 9.5f32 } else { 7.5 }
+        p.words.box(.Middle, x, y, size + 1.0, size + 1.0, (size + 1.0) * 0.5, if chosen { gold } else { gold.faded(if open { 0.8 } else { 0.5 }) })
+        p.words.box(.Middle, x, y, size, size, size * 0.5, if chosen { kit.rgb(0x7A1D18) } else { kit.rgb(0x3A2218) })
+        p.words.text(.Middle, x, y, if chosen { 5.6 } else { 4.6 }, pale.faded(if open { 1.0 } else { 0.55 }), "${n + 1}")
+    }
+    let (x, y) = mouse_place(level_mark(1).0, level_mark(1).1)
+    line(mut p, .Middle, x, y + 7.6, 4.0, pale.faded(0.9), level(s.choice).name)
+}
+/// What is left of the train, as a row of corks: the lit ones are still on the rails.
+priv fn corks(mut p: kit.Picture, s: Scene) {
+    let many = 12u32
+    let lit = (s.left.to_f32() / std.num.max(s.all, 1).to_f32() * many.to_f32()).ceil().to_u32()
+    // a dark strip below them, for they lie over wood, brass and black alike
+    p.words.box(.TopRight, 2.8, 3.3, 2.1 * many.to_f32() + 1.9, 4.1, 2.0, kit.rgb(0x120A06).faded(0.62))
+    for i in 0..many {
+        let on = i < lit
+        p.words.box(.TopRight, 4.0 + 2.1 * i.to_f32(), 4.6, 1.5, 1.5, 0.75, if on { kit.rgb(GOLD) } else { kit.rgb(0x7A6248) })
+    }
+}
+/// What a burst was worth, where it happened.
+priv fn Study.points(v: Study, s: Scene, mut p: kit.Picture) {
+    for m in v.marks {
+        if m.number != m.many / 2 { continue }
+        let age = (v.steps - m.when).to_f32() / 60.0
+        if age > 1.3 { continue }
+        if on_screen(p.camera, m.at.plus(kit.vec3(0.0, 1.1 + 0.9 * age, 0.0))) is .Some(at) {
+            let k = (age * 9.0).min(1.0)
+            let size = (5.0 + 1.6 * (m.combo.to_f32() - 1.0).min(4.0)) * (0.6 + 0.4 * k)
+            let fade = ((1.3 - age) * 2.5).min(1.0)
+            // never cut by the picture's upper edge
+            line(mut p, .Middle, at.0, at.1.max(-45.0), size, potion_color(m.color).mix(kit.rgb(0xFFFFFF), 0.62).faded(fade), if m.combo > 1 { "${10 * m.many * m.combo}  x${m.combo}" } else { "${10 * m.many}" })
+        }
+    }
+}

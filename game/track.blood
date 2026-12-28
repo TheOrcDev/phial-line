@@ -1,0 +1,73 @@
+/// The way of the train: a smooth curve that a few places draw, and where on it something is, by metres from its start.
+namespace game
+
+/// The curve is kept as places so far apart, metres.
+const GRAIN: f32 = 0.05
+/// Into so many pieces each span is cut to measure it.
+priv const PIECES: u32 = 200
+
+struct Track {
+    /// One each GRAIN metres, the first at the start.
+    places: Vec<kit.Vec3>
+    long: f32
+    /// Where nobody sees the train and nothing hits it: under books, through a chest. From, to, metres.
+    hidden: Vec<(f32, f32)>
+}
+
+/// A uniform cubic B-spline: its bends begin and end softly, so nothing on the rails jerks. It keeps inside of the corners
+/// that draw it and doesn't go through them, except the first and the last.
+priv fn bend(a: kit.Vec3, b: kit.Vec3, c: kit.Vec3, d: kit.Vec3, k: f32) -> kit.Vec3 {
+    let (q, r) = (k * k, k * k * k)
+    let l = 1.0 - k
+    a.times(l * l * l).plus(b.times(3.0 * r - 6.0 * q + 4.0)).plus(c.times(3.0 * q + 3.0 * k + 1.0 - 3.0 * r)).plus(d.times(r)).times(1.0 / 6.0)
+}
+
+/// `corners`: at least two. x, height and z.
+fn track(corners: [kit.Vec3], hidden: Vec<(f32, f32)>) -> Track {
+    let n = corners.len()
+    let places: Vec<kit.Vec3> = [corners[0]]
+    // one more on each side, mirrored, so that it begins and ends in the first and the last
+    let first = corners[0].times(2.0).minus(corners[1])
+    let last = corners[n - 1].times(2.0).minus(corners[n - 2])
+    let from = corners[0]
+    // how far the next place still is
+    let left = GRAIN
+    for i in 0..n - 1 {
+        let a = if i == 0 { first } else { corners[i - 1] }
+        let d = if i + 2 < n { corners[i + 2] } else { last }
+        for k in 1..=PIECES {
+            let to = bend(a, corners[i], corners[i + 1], d, k.to_f32() / PIECES.to_f32())
+            let piece = to.far_from(from)
+            let gone = 0.0f32
+            while piece - gone >= left {
+                gone += left
+                places.push(from.mix(to, gone / piece))
+                left = GRAIN
+            }
+            left -= piece - gone
+            from = to
+        }
+    }
+    let long = (places.len() - 1).to_f32() * GRAIN
+    Track { places, long, hidden: hidden.clone() }
+}
+
+/// The place so many metres from the start. Before it the way goes straight on backwards; behind the end it stays there.
+fn Track.at(t: Track, s: f32) -> kit.Vec3 {
+    let last = t.places.len() - 1
+    if s <= 0.0 { return t.places[0].plus(t.places[1].minus(t.places[0]).times(s / GRAIN)) }
+    if s >= t.long { return t.places[last] }
+    let k = (s / GRAIN).to_u64()
+    if k >= last { return t.places[last] }
+    t.places[k].mix(t.places[k + 1], s / GRAIN - k.to_f32())
+}
+/// Which way it goes there, one metre long. Measured over the length of a cradle, as its two axles lie.
+fn Track.way(t: Track, s: f32) -> kit.Vec3 {
+    let c = s.min(t.long - 0.17)
+    t.at(c + 0.17).minus(t.at(c - 0.17)).unit_or(kit.AHEAD)
+}
+fn Track.is_hidden(t: Track, s: f32) -> bool {
+    if s < 0.0 { return true }
+    for (from, to) in t.hidden { if s >= from && s <= to { return true } }
+    false
+}

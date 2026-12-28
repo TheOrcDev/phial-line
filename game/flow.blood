@@ -1,0 +1,280 @@
+/// The way through the game: title, level choice, play, pause, win, lose and restart; aiming with mouse and keys;
+/// input buffering and the `Scene` the picture reads. Pure rules: knows nothing of drawing or sound.
+namespace game
+
+const LEFT: u32 = 0
+const RIGHT: u32 = 1
+const THROW_IT: u32 = 2
+const SWAP: u32 = 3
+const PAUSE: u32 = 4
+const AGAIN: u32 = 5
+const LEVEL1: u32 = 6
+const LEVEL2: u32 = 7
+const LEVEL3: u32 = 8
+
+/// Steps an early throw press stays queued until the wand is ready again.
+const THROW_BUFFER: u32 = 8
+/// How fast the keys turn the wand, radians a second.
+const KEY_TURN: f32 = 2.6
+/// Steps after winning or losing before a click moves on, so a stray throw click doesn't skip the end.
+const END_GRACE: u32 = 20
+/// Height of the potion bulbs over the desk, metres: mouse rays meet this plane so hovering a bulb has no parallax.
+const AIM_Y: f32 = 0.45
+
+struct Flow {
+    seed: u64
+    round: Round
+    phase: Phase = Phase.Title
+    since: u32 = 0
+    choice: u32 = 0
+    open: u32 = 1
+    best: Vec<u32>
+    events: Vec<Event>
+    /// Counts rounds begun in this session; mixed with the title click time so every try deals a fresh train.
+    tries: u32 = 0
+    title_at: u32 = 0
+    throw_buf: u32 = 0
+    key_aim: bool = false
+    player_aimed: bool = false
+    last_px: f32 = 0.0
+    last_py: f32 = 0.0
+}
+
+fn flow(seed: u64) -> Flow {
+    Flow { seed, round: round(0, seed), best: [0, 0, 0], events: [] }
+}
+
+/// Which level mark on the title the mouse lies on, if any.
+fn hit_mark(px: f32, py: f32) -> Option<u32> {
+    for n in 0..LEVELS {
+        let (mx, my) = level_mark(n)
+        if (px - mx).abs() <= MARK_X && (py - my).abs() <= MARK_Y { return .Some(n) }
+    }
+    .None
+}
+
+/// Where a table point lies in the 16:9 picture (-1 to 1), exact inverse of `aim_mouse`.
+fn project_aim(lv: u32, at: kit.Vec3) -> (f32, f32) {
+    let c = table_eye(lv)
+    let d = kit.vec3(at.x, AIM_Y, at.z).minus(c.at)
+    let far = d.dot(c.ahead) * (c.lens * 0.5).tan()
+    (d.dot(c.right()) / (far * 16.0 / 9.0), d.dot(c.up) / far)
+}
+
+priv fn Flow.aim_mouse(mut f: Flow, px: f32, py: f32) {
+    let c = table_eye(f.round.level)
+    // 16:9, until the engine tells the window's shape
+    let t = (c.lens * 0.5).tan()
+    let ray = c.ahead.plus(c.right().times(px * t * 16.0 / 9.0)).plus(c.up.times(py * t))
+    if ray.y < -0.01 { f.round.point(c.at.plus(ray.times((AIM_Y - c.at.y) / ray.y))) }
+}
+
+priv fn Flow.begin_level(mut f: Flow, lv: u32) {
+    let n = if lv < LEVELS { lv } else { 0 }
+    if f.phase == .Title { f.title_at = f.since }
+    f.tries += 1
+    let salt = (f.tries.to_u64() << 20) | (f.title_at.to_u64() & 0xfffff)
+    let try_seed = f.seed ^ std.rand.splitmix_mix(salt)
+    f.choice = n
+    f.round = round(n, try_seed)
+    f.phase = .Playing
+    f.since = 0
+    f.throw_buf = 0
+    f.key_aim = false
+    f.player_aimed = false
+    f.events.push(.Began)
+}
+
+priv fn Flow.to_title(mut f: Flow, lv: u32) {
+    let n = if lv < LEVELS { lv } else { 0 }
+    f.choice = n
+    f.round = round(n, f.seed)
+    f.phase = .Title
+    f.since = 0
+    f.throw_buf = 0
+    f.key_aim = false
+    f.player_aimed = false
+    f.events.push(.Chose)
+}
+
+priv fn Flow.digit_level(i: kit.Input) -> Option<u32> {
+    if i.pressed(LEVEL1) { return .Some(0) }
+    if i.pressed(LEVEL2) { return .Some(1) }
+    if i.pressed(LEVEL3) { return .Some(2) }
+    .None
+}
+
+fn Flow.step(mut f: Flow, i: kit.Input) {
+    f.events.clear()
+    let moved = (i.now.point_x - f.last_px).abs() > 0.0005 || (i.now.point_y - f.last_py).abs() > 0.0005
+    f.last_px = i.now.point_x
+    f.last_py = i.now.point_y
+
+    match f.phase {
+        .Title => {
+            f.since += 1
+            if Flow.digit_level(i) is .Some(n) { f.begin_level(n) ; return }
+            if i.pressed(LEFT) && f.choice > 0 {
+                f.choice -= 1
+                f.round = round(f.choice, f.seed)
+                f.events.push(.Chose)
+                return
+            }
+            if i.pressed(RIGHT) && f.choice + 1 < LEVELS {
+                if f.choice + 1 < f.open {
+                    f.choice += 1
+                    f.round = round(f.choice, f.seed)
+                    f.events.push(.Chose)
+                } else {
+                    f.events.push(.Refused)
+                }
+                return
+            }
+            if i.pressed(THROW_IT) {
+                if hit_mark(i.now.point_x, i.now.point_y) is .Some(n) {
+                    if n >= f.open { f.events.push(.Refused) ; return }
+                    if n != f.choice {
+                        f.choice = n
+                        f.round = round(n, f.seed)
+                        f.events.push(.Chose)
+                        return
+                    }
+                }
+                f.begin_level(f.choice)
+            }
+        }
+        .Paused => {
+            // both `since` and `round.ticks` stand still in a pause
+            if i.pressed(PAUSE) || i.pressed(THROW_IT) {
+                f.phase = .Playing
+                f.throw_buf = 0
+                f.events.push(.Chose)
+            } else if i.pressed(AGAIN) {
+                f.begin_level(f.round.level)
+            }
+        }
+        .Playing => {
+            if i.pressed(PAUSE) {
+                f.phase = .Paused
+                f.throw_buf = 0
+                f.events.push(.Chose)
+                return
+            }
+            if i.pressed(AGAIN) { f.begin_level(f.round.level) ; return }
+            f.since += 1
+
+            let turn = i.axis(RIGHT, LEFT)
+            if turn != 0.0 {
+                f.key_aim = true
+                f.player_aimed = true
+                f.round.turn(turn * KEY_TURN * kit.STEP)
+            } else if moved {
+                f.key_aim = false
+                f.player_aimed = true
+                f.aim_mouse(i.now.point_x, i.now.point_y)
+            } else if !f.key_aim && f.player_aimed {
+                f.aim_mouse(i.now.point_x, i.now.point_y)
+            } else if !f.player_aimed && f.round.level == 0 {
+                if f.round.opening_pair() is .Some(at) { f.round.point(at) }
+            }
+
+            if i.pressed(SWAP) { if f.round.swap() { f.events.push(.Swapped) } }
+            if i.pressed(THROW_IT) { f.throw_buf = THROW_BUFFER }
+            if f.throw_buf > 0 {
+                if f.round.ready() {
+                    let color = f.round.now
+                    if f.round.throw() { f.events.push(.Threw { color }) ; f.throw_buf = 0 }
+                } else {
+                    f.throw_buf -= 1
+                }
+            }
+            f.step_round()
+        }
+        .Won => {
+            f.since += 1
+            f.step_round()
+            if i.pressed(AGAIN) { f.begin_level(f.round.level) ; return }
+            if i.pressed(PAUSE) { f.to_title(f.round.level) ; return }
+            if Flow.digit_level(i) is .Some(n) { f.begin_level(n) ; return }
+            if f.since >= END_GRACE && i.pressed(THROW_IT) {
+                if f.round.level + 1 < LEVELS { f.begin_level(f.round.level + 1) } else { f.to_title(0) }
+            }
+        }
+        .Lost => {
+            f.since += 1
+            f.step_round()
+            if i.pressed(AGAIN) { f.begin_level(f.round.level) ; return }
+            if i.pressed(PAUSE) { f.to_title(f.round.level) ; return }
+            if Flow.digit_level(i) is .Some(n) { f.begin_level(n) ; return }
+            if f.since >= END_GRACE && i.pressed(THROW_IT) { f.begin_level(f.round.level) }
+        }
+    }
+}
+
+priv fn Flow.step_round(mut f: Flow) {
+    f.round.step()
+    let lv = f.round.level.to_u64()
+    if f.round.train.score > f.best[lv] { f.best[lv] = f.round.train.score }
+    for l in f.round.landed { if l.when == f.round.ticks { f.events.push(.Landed { id: l.id, at: l.from }) } }
+    for (at, color) in f.round.missed_now { f.events.push(.Missed { at, color }) }
+    for s in f.round.train.met_at { f.events.push(.Met { at: f.round.track.at(s) }) }
+    let many = 0u32
+    for b in f.round.gone { if b.when == f.round.ticks && !b.fell { many += 1 } }
+    let number = 0u32
+    for b in f.round.gone {
+        if b.when != f.round.ticks { continue }
+        if b.fell { f.events.push(.Fell { color: b.color }) ; continue }
+        f.events.push(.Burst { id: b.id, color: b.color, at: f.round.track.at(b.at), way: f.round.track.way(b.at), combo: b.combo, number, many })
+        number += 1
+    }
+    if f.phase == .Playing && f.round.end != .None {
+        f.since = 0
+        f.throw_buf = 0
+        if f.round.end == .Won {
+            f.phase = .Won
+            if f.round.level + 1 < LEVELS && f.open < f.round.level + 2 { f.open = f.round.level + 2 }
+            f.events.push(.Won)
+        } else {
+            f.phase = .Lost
+            f.events.push(.Lost)
+        }
+    }
+}
+
+/// What the picture may know of this step.
+fn Flow.scene(f: Flow) -> Scene {
+    let r = f.round
+    let t = r.track
+    let potions: Vec<Rider> = []
+    for c in r.train.cars {
+        let (at, hidden) = (t.at(c.at), t.is_hidden(c.at))
+        for l in r.landed { if l.id == c.id { at = l.from.mix(at, ((r.ticks - l.when).to_f32() / SQUEEZE).min(1.0)) } }
+        potions.push(Rider { id: c.id, color: c.color, at, way: t.way(c.at), along: c.at, speed: c.speed, hidden })
+    }
+    let e = r.train.engine
+    let target: Option<(u32, f32)> = match r.target() { .Some(h) => .Some((r.train.cars[h.0].id, h.1)), .None => .None }
+    Scene {
+        phase: f.phase, since: f.since, tick: r.ticks, level: r.level, choice: f.choice, open: f.open, potions
+        engine: Rider { at: t.at(e), way: t.way(e), along: e, speed: r.train.speed, hidden: t.is_hidden(e) }
+        flying: [Flying { at: s.at, way: s.way, color: s.color, born: s.born } for s in r.shots]
+        wand: r.wand, aim: r.aim, now: r.now, next: r.next, ready: 1.0 - r.wait.to_f32() / RELOAD.to_f32(), target
+        thrown: r.thrown, longest: r.longest, score: r.train.score, best: f.best[r.level.to_u64()], left: r.train.cars.len().to_u32(), all: level(r.level).count, danger: r.danger(), events: f.events.clone()
+    }
+}
+
+/// Simple automatic player for `orc play --auto`.
+fn Flow.auto(f: Flow) -> kit.Moves {
+    if f.phase == .Title { return kit.Moves { held: if f.since % 30 == 20 { kit.holding([THROW_IT]) } else { 0 } } }
+    if f.phase != .Playing || !f.round.train.opened { return kit.Moves {} }
+    let (at, swap) = f.round.advice()
+    let (x, y) = project_aim(f.round.level, at)
+    // Wait until any in-flight shot has landed and nothing is squeezing in so combos finish before the next shot.
+    let quiet = f.round.shots.is_empty() && !(f.round.train.cars.any { c => c.room < 1.0 })
+    if !quiet { return kit.Moves { point_x: x, point_y: y } }
+    // If very few potions are out of the tunnel yet and neither colour matches one, wait a moment for the next batch.
+    let has_open_match = f.round.train.cars.any { c => !f.round.track.is_hidden(c.at) && (c.color == f.round.now || c.color == f.round.next) }
+    if !has_open_match && f.round.train.front() < 5.0 && f.round.train.cars[0].at < 0.0 { return kit.Moves { point_x: x, point_y: y } }
+    let action = if swap { SWAP } else { THROW_IT }
+    let press = if swap { f.since % 4 == 0 } else { f.round.ready() && f.since % 6 == 0 }
+    kit.Moves { held: if press { kit.holding([action]) } else { 0 }, point_x: x, point_y: y }
+}

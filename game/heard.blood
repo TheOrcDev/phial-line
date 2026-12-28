@@ -1,0 +1,46 @@
+/// What one hears of a `Scene`. The files are named in `show_about`, in this order.
+namespace game
+
+priv const THROW_SOUND: kit.Like = kit.Like.Own(0)
+priv const LAND: kit.Like = kit.Like.Own(1)
+priv const BURST: kit.Like = kit.Like.Own(2)
+priv const SWAP_SOUND: kit.Like = kit.Like.Own(3)
+priv const MET: kit.Like = kit.Like.Own(4)
+priv const MISSED: kit.Like = kit.Like.Own(5)
+priv const SEAL: kit.Like = kit.Like.Own(6)
+priv const PLOP: kit.Like = kit.Like.Own(7)
+priv const WHISTLE: kit.Like = kit.Like.Own(8)
+priv const BOILS: kit.Like = kit.Like.Own(9)
+// loops
+priv const ROLLS: kit.Like = kit.Like.Own(10)
+priv const BREWS: kit.Like = kit.Like.Own(11)
+priv const MUSIC: kit.Like = kit.Like.Own(12)
+
+/// Once in every step. `quick`: how fast the train goes, metres a second.
+fn heard(s: Scene, quick: f32, mut sound: kit.Sound) {
+    let danger = if s.phase == .Lost { 1.0f32 } else if s.phase == .Title || s.phase == .Won { 0.0 } else { s.danger.clamp(0.0, 1.0) }
+    // the music carries, all else lies on it. tools/mix.mjs lays a whole round over each other and measures it
+    sound.hold(MUSIC, kit.How { loud: match s.phase { .Title => 0.50, .Paused => 0.16, .Lost => 0.30, _ => 0.42 } })
+    sound.hold(BREWS, kit.How { loud: if s.phase == .Paused { 0.03 } else { 0.06 + 0.24 * danger }, pitch: 1.0 + 0.2 * danger })
+    // small wheels over rail joints; when it stands nothing is heard of it
+    sound.hold(ROLLS, kit.How { loud: if quick < 0.03 { 0.0 } else { (0.12 + 0.11 * quick).min(0.30) }, pitch: (0.90 + 0.18 * quick).min(1.3) })
+    for e in s.events {
+        match e {
+            // never quite the same twice
+            .Threw { .. } => sound.play(THROW_SOUND, kit.How { loud: 0.23, pitch: 0.96 + 0.02 * (s.thrown % 5).to_f32() })
+            .Landed { at, .. } => sound.play(LAND, kit.How { loud: 0.28, pitch: 0.95 + 0.03 * (s.thrown % 4).to_f32(), at: .Some(at), reach: 60.0 })
+            // one for a whole row, a little higher with each that follows by itself: larger steps make a jingle of it
+            .Burst { at, combo, number, many, .. } => { if number == 0 { sound.play(BURST, kit.How { loud: (0.47 + 0.03 * many.to_f32()).min(0.72), pitch: (1.0 + 0.05 * (combo.to_f32() - 1.0)).min(1.15), at: .Some(at), reach: 80.0 }) } }
+            .Swapped => sound.play(SWAP_SOUND, kit.How { loud: 0.22 })
+            .Met { at } => sound.play(MET, kit.How { loud: 0.36, at: .Some(at), reach: 60.0 })
+            .Missed { at, .. } => sound.play(MISSED, kit.How { loud: 0.36, at: .Some(at), reach: 60.0 })
+            .Began => sound.play(SEAL, kit.How { loud: 0.40 })
+            .Chose => sound.play(SEAL, kit.How { loud: 0.30, pitch: 1.15 })
+            .Refused => sound.play(SEAL, kit.How { loud: 0.27, pitch: 0.7 })
+            // one in four is enough, all of them would be a drum; each lower than the one before, down into the depth
+            .Fell { .. } => { if s.left % 4 == 0 { sound.play(PLOP, kit.How { loud: 0.35, pitch: 0.80 + 0.25 * s.left.to_f32() / std.num.max(s.all, 1).to_f32() }) } }
+            .Won => sound.play(WHISTLE, kit.How { loud: 0.56 })
+            .Lost => sound.play(BOILS, kit.How { loud: 0.50 })
+        }
+    }
+}

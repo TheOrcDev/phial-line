@@ -1,0 +1,81 @@
+/// The three places in the study, as numbers. What one sees of the table is narrow in front and wide behind: 5.5 to each side at z 3.7, 6.8 at 0, 8 at -4;
+/// from z -5.4 to 4.1. 1 metre in here is 10 centimetres in the study.
+namespace game
+
+const LEVELS: u32 = 3
+
+struct Level {
+    name: str
+    colors: u32
+    count: u32
+    /// How often a potion is like the one before it.
+    pairs: f32
+    pace: f32
+    /// So much of the track is full before the train slows down, 0 to 1.
+    opens: f32
+    /// Where the wand stands.
+    wand: kit.Vec3
+    corners: Vec<kit.Vec3>
+    hidden: Vec<(f32, f32)>
+}
+
+fn level(n: u32) -> Level {
+    if n == 0 { return desk() }
+    if n == 1 { return cabinet() }
+    table()
+}
+
+priv fn on(x: f32, z: f32) -> kit.Vec3 { kit.vec3(x, 0.0, z) }
+
+/// The writing desk by candlelight. One wide bend round the wand, with a low brass bridge over the near pass,
+/// ending at the cauldron's rim (middle near (-3.5, -1.1), radius 0.85).
+fn desk() -> Level {
+    Level {
+        name: "The Writing Desk", colors: 4, count: 46, pairs: 0.39, pace: 0.37, opens: 0.34
+        wand: on(-0.4, -0.1)
+        corners: [
+            on(-8.4, -3.1), on(-6.6, -3.1), on(-4.6, -3.0), on(-2.6, -2.5), on(-0.4, -2.9), on(1.8, -3.3), on(3.8, -3.3), on(5.0, -2.5), on(4.8, -1.1)
+            on(4.5, 0.2), on(4.8, 1.4), on(4.4, 2.3)
+            // near pass: straight along x at z = 2.7, level at y = 0.42 between x = 0.7 and x = -0.9, slopes <= 18 deg
+            kit.vec3(3.4, 0.0, 2.7), kit.vec3(2.7, 0.0, 2.7), kit.vec3(2.0, 0.16, 2.7), kit.vec3(1.3, 0.42, 2.7), kit.vec3(0.6, 0.42, 2.7)
+            kit.vec3(-0.2, 0.42, 2.7), kit.vec3(-1.0, 0.42, 2.7), kit.vec3(-1.5, 0.42, 2.7), kit.vec3(-2.2, 0.16, 2.7), kit.vec3(-2.9, 0.0, 2.7), kit.vec3(-3.6, 0.0, 2.7)
+            on(-4.7, 2.4), on(-5.0, 1.2), on(-4.5, 0.2), on(-4.0, -0.45)
+        ]
+        // out from under the stack of books (mouth at x -5.5, z -3.1)
+        hidden: [(0.0, 2.85)]
+    }
+}
+
+/// The apothecary's cabinet by moonlight. Three passes one behind the other, so the near ones cover the far ones, and a bridge
+/// over the open drawer.
+fn cabinet() -> Level {
+    Level {
+        name: "The Potion Cabinet", colors: 5, count: 56, pairs: 0.36, pace: 0.39, opens: 0.36
+        wand: on(0.6, 3.5)
+        corners: [
+            on(8.6, -4.6), on(6.8, -4.6), on(4.0, -4.7), on(1.2, -4.3), on(-1.6, -4.8), on(-3.8, -4.6), on(-5.2, -4.6), on(-6.3, -4.0), on(-6.3, -2.6), on(-5.2, -1.9)
+            on(-3.8, -1.9), on(-1.8, -2.3), kit.vec3(0.4, 0.25, -1.9), kit.vec3(2.2, 0.25, -1.7), on(3.8, -2.1), on(4.8, -2.0), on(5.7, -1.4), on(5.7, 0.0), on(4.8, 0.6)
+            on(3.4, 0.7), on(1.6, 0.3), on(-0.6, 0.8), on(-2.4, 0.5), on(-3.6, 0.5), on(-4.8, 1.1), on(-4.8, 2.6), on(-3.6, 3.2), on(-2.6, 3.2), on(-2.0, 3.2)
+        ]
+        // out of the brass flap (mouth at x 6.9, z -4.6)
+        hidden: [(0.0, 1.75)]
+    }
+}
+
+/// The brewing table, lit by the fire below the cauldron. A spiral round wand and cauldron, and a tunnel through an old chest.
+fn table() -> Level {
+    Level {
+        name: "The Brewing Table", colors: 6, count: 68, pairs: 0.33, pace: 0.50, opens: 0.38
+        wand: on(1.1, -0.4)
+        corners: [
+            on(-7.4, 3.7), on(-5.6, 3.7), on(-3.4, 3.7), on(-0.6, 3.5), on(2.0, 3.8), on(3.8, 3.7), on(5.2, 2.7), on(5.4, 0.6), on(5.7, -1.8)
+            on(5.4, -3.7), on(3.8, -4.7), on(1.6, -4.6), on(-1.0, -4.9), on(-3.2, -4.6), on(-5.2, -4.3), on(-5.9, -2.6), on(-5.6, -0.4), on(-5.4, 1.2)
+            on(-4.0, 2.1), on(-2.2, 2.0), on(0.4, 1.9), on(2.2, 2.1), on(3.5, 1.6), on(3.8, 0.2), on(3.9, -1.5), on(2.9, -2.8), on(1.2, -3.0)
+            on(-0.8, -3.1), on(-2.6, -3.0), on(-4.0, -2.2), on(-4.1, -0.7), on(-3.0, 0.1), on(-2.0, 0.0)
+        ]
+        // books mouth at x -4.95, z 3.7; chest arches at x 2.4 and -0.4, z -4.7
+        hidden: [(0.0, 2.45), (22.2, 24.9)]
+    }
+}
+
+fn Level.track(l: Level) -> Track { track(l.corners.view_of(), l.hidden) }

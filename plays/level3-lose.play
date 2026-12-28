@@ -1,0 +1,23 @@
+# Level 3 (The Brewing Table) lost by doing nothing, then restarted cleanly.
+seed 7
+level low
+expect phase = title
+tap level3
+expect state = playing
+expect phase = playing
+expect level = 3
+expect left = 68
+expect thrown = 0
+until state = lost within 180s
+expect phase = lost
+expect front >= 1
+# let the train pour into the cauldron
+wait 12s
+expect left = 0
+# KeyR restarts level 3 cleanly
+tap again
+expect state = playing
+expect phase = playing
+expect level = 3
+expect left = 68
+expect thrown = 0

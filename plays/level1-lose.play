@@ -1,0 +1,22 @@
+# Level 1 (The Writing Desk) lost by doing nothing, then restarted cleanly.
+seed 7
+level low
+expect phase = title
+expect level = 1
+tap throw
+expect state = playing
+expect phase = playing
+expect thrown = 0
+until state = lost within 120s
+expect phase = lost
+expect front >= 1
+# let the train pour into the cauldron
+wait 8s
+expect left = 0
+# click after grace restarts level 1
+tap throw
+expect state = playing
+expect phase = playing
+expect level = 1
+expect left = 46
+expect thrown = 0

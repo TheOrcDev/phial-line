@@ -1,0 +1,52 @@
+/// The game as the engine calls it: input in, one step of the rules, and what the picture may know of it.
+namespace game
+
+pub struct Play {
+    flow: Flow
+    study: Study
+}
+
+priv fn phase_word(p: Phase) -> str {
+    match p { .Title => "title", .Playing => "playing", .Paused => "paused", .Won => "won", .Lost => "lost" }
+}
+
+impl kit.Game for Play {
+    fn about() -> kit.About {
+        show_about(kit.about("The Phial Line").mouse(.Point))
+            .action("left", ["ArrowLeft", "KeyA"])
+            .action("right", ["ArrowRight", "KeyD"])
+            .action("throw", ["Mouse0", "Space", "Enter"])
+            .action("swap", ["Mouse2", "ArrowDown", "KeyS"])
+            .action("pause", ["Escape", "KeyP"])
+            .action("again", ["KeyR"])
+            .action("level1", ["Digit1"]).action("level2", ["Digit2"]).action("level3", ["Digit3"])
+    }
+    fn meshes(level: u32) -> Vec<kit.Mesh> { show_meshes(level) }
+    fn start(seed: u64, level: u32) -> Self {
+        Play { flow: flow(seed), study: study(level) }
+    }
+    fn step(mut g: Self, i: kit.Input, mut s: kit.Sound) {
+        g.flow.step(i)
+        let scene = g.flow.scene()
+        g.study.step(scene, mut s)
+    }
+    fn draw(g: Self, mut p: kit.Picture) { g.study.draw(g.flow.scene(), mut p) }
+    fn state(g: Self) -> kit.State { match g.flow.phase { .Won => .Won, .Lost => .Lost, .Playing => .Playing, _ => .Menu } }
+    fn numbers(g: Self, mut n: kit.Numbers) {
+        let r = g.flow.round
+        n.word("phase", phase_word(g.flow.phase))
+        n.count("level", (r.level + 1).to_i64())
+        n.count("choice", (g.flow.choice + 1).to_i64())
+        n.count("open", g.flow.open.to_i64())
+        n.count("left", r.train.cars.len().to_i64())
+        n.count("score", r.train.score.to_i64())
+        n.count("best", g.flow.best[r.level.to_u64()].to_i64())
+        n.number("front", if r.train.cars.is_empty() { 0.0 } else { r.train.front() / r.track.long })
+        n.count("thrown", r.thrown.to_i64())
+        n.count("missed", r.missed.to_i64())
+        n.count("longest", r.longest.to_i64())
+        n.number("aim_yaw", kit.yaw_of(r.aim))
+        n.number("danger", r.danger())
+    }
+    fn auto(g: Self) -> Option<kit.Moves> { .Some(g.flow.auto()) }
+}

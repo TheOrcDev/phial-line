@@ -1,0 +1,23 @@
+# Level 2 (The Potion Cabinet) lost by doing nothing, then restarted cleanly.
+seed 7
+level low
+expect phase = title
+tap level2
+expect state = playing
+expect phase = playing
+expect level = 2
+expect left = 56
+expect thrown = 0
+until state = lost within 150s
+expect phase = lost
+expect front >= 1
+# let the train pour into the cauldron
+wait 10s
+expect left = 0
+# KeyR restarts level 2 cleanly
+tap again
+expect state = playing
+expect phase = playing
+expect level = 2
+expect left = 56
+expect thrown = 0

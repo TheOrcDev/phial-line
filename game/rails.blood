@@ -1,0 +1,55 @@
+/// The rails as shapes: a profile drawn along the track, so they follow every bend exactly.
+namespace game
+
+/// Heights over the table: what the sleepers lie on, their top, and the rails' top, on which the cradles roll.
+const BED: f32 = 0.0
+const SLEEPER: f32 = 0.04
+const RAIL: f32 = 0.09
+/// From the middle of the track to the middle of a rail.
+const GAUGE: f32 = 0.20
+/// From one sleeper to the next.
+const SLEEPERS: f32 = 0.30
+/// One piece of the shape, metres.
+priv const PIECE: f32 = 0.05
+
+/// A profile, seen along the way with its outside up: points from left to right, metres from the middle of the track and
+/// over the table, each with its colour as light.
+@derive(Copy)
+priv struct Spot { x: f32, y: f32, light: kit.Vec3 }
+
+priv fn drawn_along(mut m: kit.Mesh, t: Track, from: f32, to: f32, profile: [Spot]) {
+    let pieces = ((to - from) / PIECE).ceil().max(1.0).to_u32()
+    for k in 0..profile.len() - 1 {
+        let (p, q) = (profile[k], profile[k + 1])
+        let below: Option<(u32, u32)> = .None
+        for i in 0..=pieces {
+            let s = from + (to - from) * i.to_f32() / pieces.to_f32()
+            let (at, way) = (t.at(s), t.way(s))
+            let right = way.cross(kit.UP).unit_or(kit.RIGHT)
+            let up = right.cross(way)
+            let normal = right.times(p.y - q.y).plus(up.times(q.x - p.x)).unit_or(up)
+            let a = m.painted(at.plus(right.times(p.x)).plus(up.times(p.y)), normal, p.light)
+            let b = m.painted(at.plus(right.times(q.x)).plus(up.times(q.y)), normal, q.light)
+            if below is .Some(l) { m.join(l.0, l.1, b) ; m.join(l.0, b, a) }
+            below = .Some((a, b))
+        }
+    }
+}
+
+/// Both rails. Their tops are bright where the wheels run, their sides dark.
+fn rails_mesh(t: Track, from: f32, to: f32) -> kit.Mesh {
+    let m = kit.Mesh.new()
+    let (dark, edge, bright) = (kit.rgb(0x6B4C2A).light(), kit.rgb(0xB48A4C).light(), kit.rgb(0xF0CE92).light())
+    for side in [-GAUGE, GAUGE] {
+        drawn_along(mut m, t, from, to, [
+            Spot { x: side - 0.022, y: SLEEPER, light: dark }, Spot { x: side - 0.015, y: RAIL - 0.007, light: edge }, Spot { x: side - 0.009, y: RAIL, light: bright }
+            Spot { x: side + 0.009, y: RAIL, light: bright }, Spot { x: side + 0.015, y: RAIL - 0.007, light: edge }, Spot { x: side + 0.022, y: SLEEPER, light: dark }
+        ])
+    }
+    m
+}
+/// How something that rides on the rails is turned: its front (-z) along the way, also where the way climbs.
+fn riding(way: kit.Vec3) -> kit.Turn {
+    let level = kit.turn_about(kit.UP, kit.yaw_of(way))
+    level.then(kit.turn_about(way.level().cross(kit.UP).unit_or(kit.RIGHT), way.y.clamp(-1.0, 1.0).asin()))
+}

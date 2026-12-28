@@ -1,0 +1,499 @@
+/// What one sees and hears of a `Scene`. It has a memory of its own, for what sways, falls and dries, and the rules never ask it.
+namespace game
+
+// The files, in the order of `show_about`. What is see-through is painted in this order, too: light on the table, light in the
+// liquid, glass, and last what shines on the glass.
+const CAUSTIC: u32 = 0
+const EMBER: u32 = 1
+/// One for each colour, like TOP: health, mana, poison, luck, dreams, frost.
+const GLASS: u32 = 2
+const SHINE: u32 = 8
+const LIQUID: u32 = 9
+const TOP: u32 = 10
+const CRADLE: u32 = 16
+const WHEELS: u32 = 17
+/// Three kinds.
+const TIE: u32 = 18
+const ENGINE: u32 = 21
+const ENGINE_WHEEL: u32 = 22
+const ENGINE_ROD: u32 = 23
+const WAND: u32 = 24
+const WAND_FOOT: u32 = 25
+const CAULDRON: u32 = 26
+const BREW: u32 = 27
+const BOOKS: u32 = 28
+const DESK: u32 = 29
+const SPELL_BOOK: u32 = 30
+const PAGE: u32 = 31
+const CANDLE_WAX: u32 = 32
+const BALL_FOOT: u32 = 33
+const BALL_SKY: u32 = 34
+const BALL_GLASS: u32 = 35
+const INK_SPILL: u32 = 36
+const BRIDGE: u32 = 37
+const SIGN: u32 = 38
+/// Three pieces of a broken bottle.
+const SHARD: u32 = 39
+const SKULL: u32 = 42
+const SIGN_WON: u32 = 43
+const SIGN_LOST: u32 = 44
+const STAR_CHART: u32 = 45
+const SIGN_PAUSE: u32 = 46
+const HERBS: u32 = 47
+const SPECTACLES: u32 = 48
+const SPECTACLES_GLASS: u32 = 49
+const HOURGLASS: u32 = 50
+const HOURGLASS_GLASS: u32 = 51
+const HOURGLASS_SAND: u32 = 52
+const INK_JAR: u32 = 53
+const QUILL: u32 = 54
+const KEYS: u32 = 55
+const SCROLL_A: u32 = 56
+const SCROLL_B: u32 = 57
+// level 2, then level 3
+const CABINET_TOP: u32 = 58
+const DRAWER: u32 = 59
+const BRIDGE_CABINET: u32 = 60
+const FLAP_TUNNEL: u32 = 61
+const SCALES: u32 = 62
+const SCALES_BEAM: u32 = 63
+const TABLE_TOP: u32 = 64
+const CHEST_TUNNEL: u32 = 65
+const MORTAR: u32 = 66
+const BURNER: u32 = 67
+const LADLE: u32 = 68
+const MUSHROOMS: u32 = 69
+/// Seven, no two alike.
+const JAR: u32 = 70
+/// What stands still, then its three planets.
+const ORRERY: u32 = 77
+
+/// Own shapes: the rails of each level first, then these.
+const SHELVES: u32 = LEVELS
+const PANES: u32 = LEVELS + 1
+
+/// Candles and the ball's sky are stored smaller, so that the kit makes one lamp of each and not six (tools/take.mjs).
+priv const ONE_LAMP: kit.Vec3 = kit.Vec3 { x: 1.17647, y: 1.17647, z: 1.17647 }
+/// Liquid, shine, ember and caustic are made twenty times too large (bottle/shine.mjs says why) and drawn at this size.
+const SMALL: kit.Vec3 = kit.Vec3 { x: 0.05, y: 0.05, z: 0.05 }
+
+/// The bulb's middle over the rail's top.
+const BULB: f32 = 0.40
+/// How high the potion at the wand's tip floats, metres.
+const HAND_HIGH: f32 = 0.55
+
+/// How the liquid in one potion leans, radians, forwards more than 0, and how fast that changes.
+@derive(Copy)
+priv struct Sway { id: u32, lean: f32 = 0.0, quick: f32 = 0.0, speed: f32 = 0.0 }
+
+struct Study {
+    ways: Vec<Track>
+    /// From the engine to the head, like the potions of the last step.
+    sways: Vec<Sway>
+    marks: Vec<Mark>
+    /// Steps since the game began; it stands still in a pause.
+    steps: u32 = 0
+    /// How fast the train goes, for its sound; it follows softly.
+    quick: f32 = 0.0
+    /// How angry the cauldron is, 0 to 1. It follows the danger softly, and what turns, beats and bubbles by it is added up step by step:
+    /// time multiplied by a speed that changes would jump.
+    anger: f32 = 0.0
+    turned: f32 = 0.0
+    beat: f32 = 0.0
+    boiled: f32 = 0.0
+    /// Where the wagon with the next potion stands: 1 right of the wand, -1 left of it, and between while it rolls over.
+    side: f32 = 1.0
+    goes_to: f32 = 1.0
+}
+
+fn study(_level: u32) -> Study { Study { ways: [level(n).track() for n in 0..LEVELS], sways: [], marks: [] } }
+
+fn show_about(move a: kit.About) -> kit.About {
+    a.model("caustic.glb").model("ember.glb")
+        .model("glass_health.glb").model("glass_mana.glb").model("glass_poison.glb").model("glass_luck.glb").model("glass_dreams.glb").model("glass_frost.glb")
+        .model("shine.glb").model("liquid.glb")
+        .model("top_health.glb").model("top_mana.glb").model("top_poison.glb").model("top_luck.glb").model("top_dreams.glb").model("top_frost.glb")
+        .model("cradle.glb").model("wheels.glb").model("sleeper.glb").model("sleeper_b.glb").model("sleeper_c.glb").model("engine.glb").model("engine_wheel.glb").model("engine_rod.glb").model("wand.glb").model("wand_foot.glb").model("cauldron.glb").model("brew.glb").model("books_tunnel.glb").model("desk.glb").model("spell_book.glb").model("page.glb").model("candles.glb").model("crystal_foot.glb").model("crystal_sky.glb").model("crystal_glass.glb").model("ink_spill.glb").model("bridge_desk.glb").model("sign.glb").model("shard_a.glb").model("shard_b.glb").model("shard_c.glb").model("skull.glb").model("sign_won.glb").model("sign_lost.glb").model("star_chart.glb").model("sign_pause.glb")
+        .model("herbs.glb").model("spectacles.glb").model("spectacles_glass.glb").model("hourglass.glb").model("hourglass_glass.glb").model("hourglass_sand.glb")
+        .model("ink_jar.glb").model("quill.glb").model("keys.glb").model("scroll_a.glb").model("scroll_b.glb")
+        .model("cabinet_top.glb").model("drawer.glb").model("bridge_cabinet.glb").model("flap_tunnel.glb").model("scales.glb").model("scales_beam.glb")
+        .model("table_top.glb").model("chest_tunnel.glb").model("mortar.glb").model("burner.glb").model("ladle.glb").model("mushrooms.glb")
+        .model("jar_1.glb").model("jar_2.glb").model("jar_3.glb").model("jar_4.glb").model("jar_5.glb").model("jar_6.glb").model("jar_7.glb").model("orrery.glb").model("orrery_1.glb").model("orrery_2.glb").model("orrery_3.glb")
+        .sound_file("throw", "throw.wav").sound_file("couples", "land.wav").sound_file("burst", "burst.wav").sound_file("swap", "swap.wav").sound_file("met", "met.wav").sound_file("missed", "missed.wav").sound_file("seal", "click.wav")
+        .sound_file("plop", "fell.wav").sound_file("whistle", "whistle.wav").sound_file("boils", "boil_over.mp3")
+        .loop_part("rolls", "roll.mp3", 0.12, 8.0).loop_part("brew", "brew.mp3", 0.12, 10.0).loop_part("music", "music.mp3", 0.12, 66.666667)
+}
+fn show_meshes(_quality: u32) -> Vec<kit.Mesh> {
+    let out: Vec<kit.Mesh> = []
+    // on the low level of the picture they are the same: their weight is little
+    for n in 0..LEVELS { let t = level(n).track() ; out.push(rails_mesh(t, 0.0, t.long)) }
+    out.push(shelves_mesh())
+    out.push(panes_mesh())
+    out
+}
+
+fn potion_color(color: u32) -> kit.Color {
+    let all: [u32; 6] = [0xE0060F, 0x0A5CFF, 0x1FB80E, 0xFFB400, 0xB414E0, 0xBFE2FF]
+    kit.rgb(all[(color % 6).to_u64()])
+}
+
+/// Once in every step, after the rules.
+fn Study.step(mut v: Study, s: Scene, mut sound: kit.Sound) {
+    v.quick += ((if s.phase == .Paused || s.phase == .Title || s.potions.is_empty() && (s.engine.hidden || s.phase == .Lost) { 0.0 } else { s.engine.speed.abs() }) - v.quick) * 0.08
+    heard(s, v.quick, mut sound)
+    if s.phase == .Paused { return }
+    v.steps += 1
+    let steps = v.steps
+    v.marks.retain { m => steps < m.when + BURST_LASTS }
+    for e in s.events {
+        match e {
+            // the new potions have the numbers of the old ones
+            .Began => { v.marks.clear() ; v.sways.clear() ; v.anger = 0.0 ; v.side = 1.0 ; v.goes_to = 1.0 }
+            .Burst { id, color, at, way, combo, number, many } => v.marks.push(Mark { at, way, color, combo, number, many, id, when: steps })
+            _ => {}
+        }
+    }
+    let anger = if s.phase == .Lost { 1.0f32 } else if s.phase == .Playing { s.danger.clamp(0.0, 1.0) } else { 0.0 }
+    v.anger += (anger - v.anger) * 0.04
+    v.turned = (v.turned + (0.25 + 0.9 * v.anger) * kit.STEP) % std.f32.TAU
+    v.beat = (v.beat + (2.0 + 7.0 * v.anger) * kit.STEP) % std.f32.TAU
+    v.boiled += kit.STEP / (1.5 - 0.8 * v.anger)
+    // it makes room when the wand comes round to it. On the cabinet nothing is ever aimed at there, and left of the wand stands the cauldron
+    if s.level != 1 && s.aim.dot(tray_way(v.goes_to)) > TOO_NEAR { v.goes_to = -v.goes_to }
+    if s.level == 1 { v.goes_to = 1.0 }
+    v.side += (v.goes_to - v.side).clamp(-5.0 * kit.STEP, 5.0 * kit.STEP)
+    let next: Vec<Sway> = []
+    // both lists run from the engine to the head, and nobody overtakes: so one walk through both finds everybody. One that isn't found was
+    // just taken in, and then the walk stays where it is.
+    let j = 0u64
+    for r in s.potions {
+        let w = Sway { id: r.id, speed: r.speed }
+        let k = j
+        while k < v.sways.len() && v.sways[k].id != r.id { k += 1 }
+        if k < v.sways.len() { w = v.sways[k] ; j = k + 1 }
+        // a weight on a spring: it hangs back when the train starts, and swings a few times
+        let more = (r.speed - w.speed).clamp(-1.2, 1.2)
+        w.speed = r.speed
+        w.quick += (-90.0 * w.lean - 3.2 * w.quick) * kit.STEP - more * 1.1
+        for e in s.events {
+            match e {
+                // a hit shakes those round it, and a row that bursts all that are near
+                .Landed { at, .. } => { let far = r.at.far_from(at) ; if far < 2.4 { w.quick += (if r.along > 0.0 && r.at.minus(at).dot(r.way) > 0.0 { 1.0f32 } else { -1.0 }) * 2.6 * (1.0 - far / 2.4) } }
+                .Met { at } => { let far = r.at.far_from(at) ; if far < 4.0 { w.quick -= 2.2 * (1.0 - far / 4.0) } }
+                .Burst { at, number, .. } => { if number > 0 { continue } ; let far = r.at.far_from(at) ; if far < 3.0 { w.quick += 1.8 * (1.0 - far / 3.0) } }
+                _ => {}
+            }
+        }
+        w.lean = (w.lean + w.quick * kit.STEP).clamp(-0.42, 0.42)
+        next.push(w)
+    }
+    v.sways = next
+}
+
+fn Study.draw(v: Study, s: Scene, mut p: kit.Picture) {
+    // the title always shows the desk, whichever level is chosen on it
+    let place = if s.phase == .Title { 0u32 } else { s.level }
+    p.camera = v.eye(s, p.time)
+    room_light(mut p, place)
+    // the sign has a lamp of its own, so it goes as soon as the camera has left it
+    if s.phase != .Playing || s.level == 0 && s.tick < 96 { behind(mut p, if s.phase == .Won { SIGN_WON } else if s.phase == .Lost { SIGN_LOST } else { SIGN }) }
+    let white = kit.rgb(0xFFFFFF)
+    p.add(kit.Thing { shape: .Model(if place == 0 { DESK } else if place == 1 { CABINET_TOP } else { TABLE_TOP }), at: kit.Vec3 {}, color: white })
+    let way = v.ways.view_of()[place.to_u64()]
+    p.add(kit.Thing { shape: .Own(place), at: kit.Vec3 {}, color: white, rough: 0.42, metal: 0.75 })
+    // chosen by its place: most are whole, some split or askew, and every other one lies the other way round
+    let (m, n) = (0.15f32, 0u32)
+    while m < way.long {
+        let pick = std.rand.splitmix_mix(n.to_u64() + 7) % 16
+        let turn = riding(way.way(m))
+        p.add(kit.Thing { shape: .Model(TIE + (if pick < 2 { 1 } else if pick < 4 { 2 } else { 0 })), at: way.at(m).plus(kit.UP.times(BED)), turn: if pick % 2 == 0 { turn } else { kit.turn_about(kit.UP, std.f32.PI).then(turn) }, color: white })
+        m += SLEEPERS
+        n += 1
+    }
+    v.cauldron(mut p, way, place)
+    // the stoppers turn their backs to the candles on the title: a weak light in front of the train, which goes out while the camera leaves
+    let front = if s.phase == .Title { 1.0f32 } else if s.phase == .Playing && s.level == 0 { 1.0 - s.tick.to_f32() / 90.0 } else { 0.0 }
+    if front > 0.0 { p.lamp(kit.vec3(-3.0, 1.5, -0.6), kit.rgb(0xFFC890), 4.6, 0.85 * front) }
+    if s.phase == .Title { parade(mut p, way) } else {
+        // where the line is long the engine would roll by behind one's back: once the camera looks at the sign, it comes out of its tunnel there
+        let away = if place == 1 { 2.4f32 } else { 25.2 }
+        if s.phase == .Won && place > 0 && s.since > 60 {
+            let along = away + ((if place == 1 { 2.2f32 } else { 1.5 }) * (s.since - 60).to_f32() / 60.0).min(if place == 1 { 7.75 } else { 3.2 })
+            engine(mut p, Rider { at: way.at(along), way: way.way(along), along })
+        } else if !s.engine.hidden { engine(mut p, s.engine) }
+        for i in 0..s.potions.len() {
+            let r = s.potions[i]
+            if r.hidden { continue }
+            let lean = if i < v.sways.len() { v.sways[i].lean } else { 0.0 }
+            potion(mut p, r, lean)
+        }
+        for m in v.marks { burst(mut p, m, (v.steps - m.when).to_f32() / 60.0) }
+    }
+    // on the title and once a round is over it would stand in the way of what one looks at
+    if s.phase != .Title && !((s.phase == .Won || s.phase == .Lost) && s.since > 75) { wand(mut p, s, v.side) }
+    if place == 0 { v.desk_things(mut p) } else if place == 1 { v.cabinet_things(mut p) } else { bench_things(mut p) }
+    air(mut p)
+    if s.phase == .Paused {
+        // the sign stands on the table, turned up to the camera
+        p.add(kit.Thing { shape: .Model(SIGN_PAUSE), at: kit.vec3(0.0, 1.6, 1.75), size: kit.vec3(1.5, 1.5, 1.5), turn: kit.turn_about(kit.RIGHT, -0.87), color: white, casts: false })
+    }
+    v.words(s, mut p)
+}
+
+/// Things that stand still: which, where on the table, and how far turned to the left, degrees. What is see-through, and sand, throws no shadow.
+priv fn lay(mut p: kit.Picture, things: [(u32, f32, f32, f32)], casts: bool) {
+    for (shape, x, z, yaw) in things { p.add(kit.Thing { shape: .Model(shape), at: kit.vec3(x, 0.0, z), turn: kit.turn_about(kit.UP, kit.degrees(yaw)), color: kit.rgb(0xFFFFFF), casts }) }
+}
+/// How the last bursts still shake light things: swings between about -1 and 1 for one burst, and dies away.
+priv fn Study.shaken(v: Study) -> f32 {
+    let sum = 0.0f32
+    for m in v.marks { let age = (v.steps - m.when).to_f32() / 60.0 ; if m.number == 0 && age < 1.2 { sum += (1.0 - age / 1.2) * (age * 38.0).sin() } }
+    sum
+}
+/// The four candles with their flames.
+priv fn candles(mut p: kit.Picture, at: kit.Vec3) {
+    p.add(kit.Thing { shape: .Model(CANDLE_WAX), at, size: ONE_LAMP, color: kit.rgb(0xFFDDB4), glow: 1.2 })
+    for (i, f) in [(0u32, kit.vec3(0.0, 1.41, -0.05)), (1, kit.vec3(-0.45, 1.01, 0.10)), (2, kit.vec3(0.42, 0.94, 0.05)), (3, kit.vec3(0.02, 0.68, 0.42))] { flame(mut p, at.plus(f), i) }
+}
+/// On the apothecary's cabinet, by moonlight: everything in its row.
+priv fn Study.cabinet_things(v: Study, mut p: kit.Picture) {
+    let white = kit.rgb(0xFFFFFF)
+    lay(mut p, [
+        (DRAWER, 0.0, 0.0, 0.0), (BRIDGE_CABINET, 0.0, 0.0, 0.0), (FLAP_TUNNEL, 6.9, -4.6, 0.0), (SCALES, 6.75, -2.35, -12.0), (HOURGLASS, 6.65, -0.3, 14.0)
+        (HERBS, -6.1, 1.9, 65.0), (KEYS, 5.5, 2.6, 25.0), (SCROLL_B, 3.9, 3.4, -14.0)
+    ], true)
+    lay(mut p, [(HOURGLASS_SAND, 6.65, -0.3, 14.0), (HOURGLASS_GLASS, 6.65, -0.3, 14.0)], false)
+    // seven specimens: two where one sees all of them, the others behind the track. The amethyst shines only a little, or one would not see its faces
+    for (k, x, z, yaw, size) in [
+        (2u32, -6.75f32, -5.65f32, 10.0f32, 1.2f32), (3, -7.2, -2.75, 24.0, 1.3), (1, -4.9, -5.95, 6.0, 0.85), (6, -2.9, -5.9, -8.0, 0.85), (4, -0.6, -5.95, 4.0, 0.85), (0, 1.9, -5.9, -5.0, 0.85), (5, 4.2, -5.95, 9.0, 0.85)
+    ] { p.add(kit.Thing { shape: .Model(JAR + k), at: kit.vec3(x, 0.0, z), size: kit.vec3(size, size, size), turn: kit.turn_about(kit.UP, kit.degrees(yaw)), color: white, glow: if k == 2 { -0.75 } else { 0.0 } }) }
+    // a small sun with three planets that go round it
+    let sun = kit.vec3(-6.25, 0.0, -0.25)
+    p.add(kit.Thing { shape: .Model(ORRERY), at: sun, size: kit.vec3(1.2, 1.2, 1.2), color: white })
+    for (k, quick) in [(1u32, 0.50f32), (2, 0.27), (3, 0.14)] { p.add(kit.Thing { shape: .Model(ORRERY + k), at: sun, size: kit.vec3(1.2, 1.2, 1.2), turn: kit.turn_about(kit.UP, p.time * quick + k.to_f32() * 1.9), color: white }) }
+    // the scales swing with every burst, and never quite come to rest
+    let stand = kit.turn_about(kit.UP, kit.degrees(-12.0))
+    let swing = 0.06 * v.shaken().clamp(-1.6, 1.6) + 0.015 * (p.time * 0.9).sin()
+    p.add(kit.Thing { shape: .Model(SCALES_BEAM), at: kit.vec3(6.75, 0.0, -2.35).plus(stand.apply(kit.vec3(0.0, 1.139, 0.041))), turn: kit.turn_about(kit.vec3(0.0, 0.0, 1.0), swing).then(stand), color: white })
+}
+/// On the brewing table, by the fire: everything where it was put down in a hurry.
+priv fn bench_things(mut p: kit.Picture) {
+    lay(mut p, [
+        (BOOKS, -6.35, 3.7, 0.0), (CHEST_TUNNEL, 0.0, 0.0, 0.0), (BURNER, 4.7, -5.55, 0.0), (MORTAR, 7.2, -3.8, 20.0)
+        (LADLE, -7.0, -2.4, 72.0), (MUSHROOMS, 6.55, 0.85, 150.0), (SKULL, 7.0, -1.1, -40.0)
+    ], true)
+    flame(mut p, kit.vec3(4.7, 0.37, -5.55), 5)
+    candles(mut p, BENCH_CANDLES)
+}
+
+/// What a wizard left lying about on the desk. Tall things stand behind, flat ones in front, and the middle stays free.
+priv fn Study.desk_things(v: Study, mut p: kit.Picture) {
+    let white = kit.rgb(0xFFFFFF)
+    lay(mut p, [
+        (HERBS, 6.4, -1.0, 40.0), (SPECTACLES, 5.7, 1.9, 15.0), (HOURGLASS, 4.1, -4.9, -10.0), (KEYS, 6.1, 0.4, -20.0)
+        (SCROLL_A, 7.2, -4.6, 25.0), (SCROLL_B, 6.7, -4.0, 10.0), (INK_JAR, -4.75, 3.65, 0.0), (STAR_CHART, 2.5, 4.15, 12.0), (SKULL, 6.6, -2.5, -35.0)
+    ], true)
+    lay(mut p, [(HOURGLASS_SAND, 4.1, -4.9, -10.0), (HOURGLASS_GLASS, 4.1, -4.9, -10.0), (SPECTACLES_GLASS, 5.7, 1.9, 15.0)], false)
+    // the feather trembles when something bursts, and else hardly moves
+    let shake = v.shaken()
+    p.add(kit.Thing { shape: .Model(QUILL), at: kit.vec3(-4.75, 0.42, 3.65), turn: kit.turn_about(kit.vec3(0.0, 0.0, 1.0), 0.05 * shake.clamp(-2.4, 2.4) + 0.012 * (p.time * 0.8).sin()), color: white })
+    p.add(kit.Thing { shape: .Model(BOOKS), at: kit.vec3(-6.9, 0.0, -3.1), color: white })
+    let open = kit.vec3(-6.9, 0.0, -0.2)
+    let turn = kit.turn_about(kit.UP, kit.degrees(18.0))
+    p.add(kit.Thing { shape: .Model(SPELL_BOOK), at: open, turn, color: white })
+    // a draught plays with one page
+    let t = p.time
+    let lift = 0.045 + 0.045 * (t * 0.9).sin() * (t * 0.37 + 1.0).sin()
+    p.add(kit.Thing { shape: .Model(PAGE), at: open.plus(turn.apply(kit.vec3(0.0, 0.168, 0.0))), turn: kit.turn_about(kit.vec3(0.0, 0.0, 1.0), lift).then(turn), color: white })
+    candles(mut p, CANDLES_AT)
+    // the ball: a night of its own turns in it, and it mirrors the candles as the bottles do
+    let foot = kit.vec3(2.4, 0.0, -5.1)
+    let ball = foot.plus(kit.UP.times(0.92))
+    let twist = kit.turn_about(kit.UP, kit.degrees(20.0))
+    p.add(kit.Thing { shape: .Model(BALL_FOOT), at: foot, turn: twist, color: white })
+    p.add(kit.Thing { shape: .Model(BALL_SKY), at: ball, size: ONE_LAMP, turn: kit.turn_about(kit.vec3(0.2, 1.0, 0.1).unit(), t * 0.12), color: white, casts: false })
+    p.add(kit.Thing { shape: .Model(BALL_GLASS), at: ball, turn: twist, color: white, casts: false })
+    p.add(kit.Thing { shape: .Model(SHINE), at: ball, size: SMALL.times(2.1), turn: facing(p.camera.at.minus(ball)), color: white, casts: false })
+    p.add(kit.Thing { shape: .Model(INK_SPILL), at: kit.vec3(0.0, 0.0, 2.7), color: white, casts: false })
+    p.add(kit.Thing { shape: .Model(BRIDGE), at: kit.vec3(-0.1, 0.0, 2.7), color: white })
+}
+
+/// On the title: the engine stands before its tunnel under steam, with one potion of each colour, and all of it trembles a little.
+priv fn parade(mut p: kit.Picture, way: Track) {
+    let first = 3.6f32
+    engine(mut p, Rider { at: way.at(first), way: way.way(first), along: first })
+    for k in 0..6u32 {
+        let along = first + GAP * (k.to_f32() + 1.0)
+        potion(mut p, Rider { id: 40 + k, color: (k * 5 + 4) % 6, at: way.at(along), way: way.way(along), along }, 0.05 * (p.time * 2.2 - 0.6 * k.to_f32()).sin())
+    }
+}
+/// One potion in its cradle.
+fn potion(mut p: kit.Picture, r: Rider, lean: f32) {
+    let white = kit.rgb(0xFFFFFF)
+    let foot = r.at.plus(kit.UP.times(RAIL))
+    let turn = riding(r.way)
+    p.add(kit.Thing { shape: .Model(CRADLE), at: foot, turn, color: white })
+    let rolled = kit.turn_about(kit.RIGHT, -r.along / 0.085)
+    for z in [-0.19f32, 0.19] { p.add(kit.Thing { shape: .Model(WHEELS), at: foot.plus(turn.apply(kit.vec3(0.0, 0.085, z))), turn: rolled.then(turn), color: white }) }
+    bottle(mut p, foot.plus(kit.UP.times(BULB)), turn, lean, r.color, r.id)
+    // on the bridge it would hang in the air
+    if r.at.y < 0.03 { cast_light(mut p, foot.plus(kit.UP.times(BULB)), r.color, 0.85) }
+}
+/// From the cauldron's middle to the end of the rails.
+const SPOUT: f32 = 0.80
+/// The cauldron at the end of the line. Violet, on the brewing table green, and slow while all is well; the nearer the train comes, the redder it glows, the harder it
+/// boils and the thicker it steams. That is the only sign of danger.
+priv fn Study.cauldron(v: Study, mut p: kit.Picture, way: Track, level: u32) {
+    let white = kit.rgb(0xFFFFFF)
+    let go = way.way(way.long).level().unit_or(kit.AHEAD)
+    let middle = way.at(way.long).plus(go.times(SPOUT)).level()
+    let danger = v.anger
+    // its lip, the front, looks at the rails
+    p.add(kit.Thing { shape: .Model(CAULDRON), at: middle, turn: kit.turn_about(kit.UP, kit.yaw_of(go.times(-1.0))), color: white })
+    let red = kit.rgb(0xFF3A10)
+    // green on the brewing table, and from there to red by way of lime and orange: straight from one to the other there lies mud
+    let steps = [kit.rgb(0x22C63A), kit.rgb(0xB4E800), kit.rgb(0xFF9000), red]
+    let k = danger * 3.0
+    let at = std.num.min(k.to_u64(), 2)
+    let hot = if level != 2 { kit.rgb(0x8A2BFF).mix(red, danger) } else { steps[at].mix(steps[at + 1], k - at.to_f32()) }
+    let beat = 0.5 + 0.5 * v.beat.sin()
+    let high = 0.055 + 0.07 * danger
+    p.add(kit.Thing { shape: .Model(BREW), at: middle.plus(kit.UP.times(high)), turn: kit.turn_about(kit.UP, v.turned), color: hot, glow: (if level == 2 { 0.9f32 } else { -0.35 }) + 0.5 * danger + 0.25 * danger * beat, casts: false })
+    let bubbles = 7.0 + danger * 16.0
+    for i in 0..bubbles.ceil().to_u32() {
+        // the last one is still growing in
+        let there = (bubbles - i.to_f32()).clamp(0.05, 1.0)
+        // each swells for a while at a place of its own, bursts, and begins elsewhere
+        let life = 1.5 - 0.8 * danger
+        let t = v.boiled + i.to_f32() * 0.618
+        let r = kit.dice(level.to_u64() * 100 + i.to_u64() ^ std.rand.splitmix_mix(t.floor().max(0.0).to_u64()), "bubble")
+        let (a, out, size, k) = (r.unit_f32() * std.f32.TAU, r.unit_f32().sqrt() * 0.52, r.range_f32(0.035, 0.085) * there, t - t.floor())
+        let place = middle.plus(kit.vec3(a.cos() * out, high + size * 0.15, a.sin() * out))
+        if k < 0.85 { p.add(kit.Thing { shape: .Ball, at: place, size: kit.vec3(size, size * 0.8, size).times(2.0 * (k / 0.85).sqrt()), color: hot.mix(white, 0.25), glow: 0.12, rough: 0.05, casts: false }) }
+        else { p.burst(level.to_u64() + i.to_u64(), "bubble bursts", place, (k - 0.85) * life, kit.Burst { look: .Dust, count: 5, speed: 0.9, life: 0.35, size: 0.05, color: hot.mix(white, 0.4), bright: 1.6, falls: 4.0 }) }
+    }
+    let over = middle.plus(kit.UP.times(0.25))
+    wisps(mut p, 1100, over, 0.45, 1.5 + 0.7 * danger, 22.0 + danger * 16.0, hot.mix(kit.rgb(0xEDE2FF), 0.62), 0.20 + 0.12 * danger)
+    p.sprite(kit.Sprite { at: over, tail: over, size: 2.2, color: hot, bright: 0.28 + 0.5 * danger, fade: 0.5 })
+}
+/// Whether a place on the table lies in the stack of books, the cabinet's flap or the chest.
+fn behind_wall(level: u32, at: kit.Vec3) -> bool {
+    match level { 0 => at.x < -5.4 && at.z < -1.8, 1 => at.x > 6.8 && at.z < -3.5, _ => at.x > -0.7 && at.x < 2.7 && at.z < -3.25 || at.x < -4.9 && at.z > 2.4 }
+}
+/// How large the waiting potion is, beside those on the rails.
+const WAITS: f32 = 0.78
+/// The cosine at which the wand is too near to the wagon. Between both places it is 0.45, and it has to be more than that: or neither would do and
+/// the wagon would roll to and fro for ever.
+priv const TOO_NEAR: f32 = 0.52
+/// From the wand to the waiting wagon: in front of it, right or left.
+priv fn tray_way(side: f32) -> kit.Vec3 { let a = side * 1.10 ; kit.vec3(a.sin(), 0.0, a.cos()) }
+/// The wand on its foot, the potion that floats at its tip, the one that waits beside it, those in the air, and a thread of dust to where
+/// a throw would touch.
+fn wand(mut p: kit.Picture, s: Scene, side: f32) {
+    let white = kit.rgb(0xFFFFFF)
+    let turn = kit.turn_about(kit.UP, kit.yaw_of(s.aim))
+    let since = s.tick.to_f32() / 60.0
+    p.add(kit.Thing { shape: .Model(WAND_FOOT), at: s.wand, color: white })
+    // it kicks back a little when it throws
+    let kick = 0.16 * (1.0 - s.ready) * (1.0 - s.ready)
+    p.add(kit.Thing { shape: .Model(WAND), at: s.wand.minus(s.aim.times(kick)).plus(kit.UP.times(HAND_HIGH)), turn, color: white })
+    let high = kit.UP.times(HAND_HIGH)
+    let tip = s.wand.plus(s.aim.times(WAND_TIP)).plus(high)
+    // a potion in the air comes from the tip, though the rules let it start in the middle of the wand
+    for f in s.flying {
+        let gone = f.at.minus(s.wand).length().max(WAND_TIP)
+        let at = s.wand.plus(f.way.times(gone)).plus(high)
+        bottle(mut p, at, kit.turn_about(f.way.cross(kit.UP).unit_or(kit.RIGHT), -0.25), 0.3, f.color, f.born)
+        for k in 1..7u32 {
+            let back = 0.16 * k.to_f32()
+            if gone - back < WAND_TIP { break }
+            let place = at.minus(f.way.times(back)).plus(kit.UP.times(0.05 * (since * 30.0 + k.to_f32() * 2.4).sin()))
+            p.sprite(kit.Sprite { at: place, tail: place, size: 0.34 - 0.035 * k.to_f32(), color: potion_color(f.color), bright: 0.9, fade: 0.55 - 0.07 * k.to_f32() })
+        }
+    }
+    // the one that waits stands in a wagon beside the foot; when the tip is empty it comes over in a small arc
+    let wait = s.wand.plus(if s.level == 1 { kit.vec3(1.15, 0.0, 0.05) } else { tray_way(side).times(1.14) }).plus(high)
+    let k = s.ready * s.ready * (3.0 - 2.0 * s.ready)
+    let float = 0.035 * (p.time * 2.1).sin()
+    bottle(mut p, wait.mix(tip, k).plus(kit.UP.times(0.7 * k * (1.0 - k) * 2.0 + float * k)), kit.Turn {}, 0.06 * (p.time * 1.7).sin(), s.now, 3)
+    let tray = kit.turn_about(kit.UP, 0.5 * side)
+    // smaller and without wheels, so that nobody takes it for a part of the train. On its way to the other side it would pass right under the wand's
+    // tip, so it vanishes on this side and grows again on that one
+    let size = WAITS * (side.abs() * 1.6 - 0.6).max(0.02)
+    let stand = wait.minus(kit.UP.times(HAND_HIGH - 0.02 - (BULB - 0.06) * size))
+    if size > 0.1 { p.add(kit.Thing { shape: .Model(CRADLE), at: stand.minus(kit.UP.times(BULB * size)), size: kit.vec3(size, size, size), turn: tray, color: white }) }
+    // it is there as soon as the other has left
+    if s.ready > 0.5 && size > 0.1 { bottle_sized(mut p, stand, tray, 0.0, s.next, 11, size) ; cast_light(mut p, stand, s.next, 0.5 * size) }
+    cast_light(mut p, wait.mix(tip, k), s.now, 0.6)
+    if s.phase != .Playing || s.tick < 60 { return }
+    let far = match s.target { .Some(t) => t.1, .None => 5.0 }
+    let color = potion_color(s.now)
+    let n = 0u32
+    let along = WAND_TIP + 0.36 + (p.time * 0.9) % 0.17
+    while along < far - 0.25 && n < 60 {
+        // it ends at what stands in the way: nothing in there can be hit
+        if behind_wall(s.level, s.wand.plus(s.aim.times(along))) { break }
+        let left = if s.target.is_none() { 1.0 - along / 5.0 } else { 1.0f32 }
+        let place = s.wand.plus(s.aim.times(along)).plus(high).plus(kit.UP.times(0.03 * (along * 9.0 + p.time * 3.0).sin()))
+        p.sprite(kit.Sprite { at: place, tail: place, size: 0.09 + 0.08 * ((along * 37.0 + p.time * 2.0).sin() * 0.5 + 0.5), color: color.mix(white, 0.45), bright: 2.4, fade: 0.9 * left * ((along - WAND_TIP) * 2.4).min(1.0) })
+        along += 0.17
+        n += 1
+    }
+    for r in s.potions { if s.target is .Some(t) && t.0 == r.id {
+        let place = r.at.plus(kit.UP.times(RAIL + BULB))
+// a halo of the colour at hand, and a small bright one that beats: one has to see at a glance which bottle it will be
+        let beat = 0.5 + 0.5 * (p.time * 6.0).sin()
+        p.sprite(kit.Sprite { at: place, tail: place, size: 1.55, color: color.mix(white, 0.20), bright: 1.5, fade: 0.65 + 0.20 * beat })
+        p.sprite(kit.Sprite { at: place, tail: place, size: 0.80, color: color.mix(white, 0.65), bright: 1.3, fade: 0.45 + 0.35 * beat })
+    } }
+}
+/// The little locomotive that pushes from behind: its wheels turn, its rods go round with them, it smokes and its boiler glows.
+fn engine(mut p: kit.Picture, r: Rider) {
+    let white = kit.rgb(0xFFFFFF)
+    let foot = r.at.plus(kit.UP.times(RAIL))
+    let turn = riding(r.way)
+    let round = r.along / 0.13
+    p.add(kit.Thing { shape: .Model(ENGINE), at: foot, turn, color: white })
+    for z in [-0.26f32, 0.26] { p.add(kit.Thing { shape: .Model(ENGINE_WHEEL), at: foot.plus(turn.apply(kit.vec3(0.0, 0.13, z))), turn: kit.turn_about(kit.RIGHT, -round).then(turn), color: white }) }
+    // a quarter of a turn apart, as on every engine, so that it never stands still
+    for (x, more) in [(-0.253f32, 0.0f32), (0.253, 1.5708)] {
+        let a = -round + more
+        p.add(kit.Thing { shape: .Model(ENGINE_ROD), at: foot.plus(turn.apply(kit.vec3(x, 0.13 + 0.061 * a.cos(), 0.061 * a.sin()))), turn, color: white })
+    }
+    let mouth = foot.plus(turn.apply(kit.vec3(0.0, 1.05, -0.243)))
+    wisps(mut p, 700, mouth, 0.05, 1.3, 14.0, kit.rgb(0xD8CFC4), 0.34)
+    p.lamp(foot.plus(turn.apply(kit.vec3(0.0, 0.75, 0.75))), kit.rgb(0xFF9A3C), 2.2, 0.5)
+}
+/// The bottle and what is in it. `at`: the middle of the bulb.
+fn bottle(mut p: kit.Picture, at: kit.Vec3, turn: kit.Turn, lean: f32, color: u32, id: u32) { bottle_sized(mut p, at, turn, lean, color, id, 1.0) }
+fn bottle_sized(mut p: kit.Picture, at: kit.Vec3, turn: kit.Turn, lean: f32, color: u32, id: u32, size: f32) {
+    let (small, whole) = (SMALL.times(size), kit.vec3(size, size, size))
+    let white = kit.rgb(0xFFFFFF)
+    let which = color % 6
+    let k = (id % 97).to_f32()
+    // each has its own swirl, and turns slowly
+    let spin = kit.turn_about(kit.UP, 1.7 * k + p.time * 0.35)
+    let ripple = 0.02 * (p.time * 1.3 + k * 2.1).sin()
+    // light goes through it, so it throws no shadow: what it does throw is `cast_light`
+    p.add(kit.Thing { shape: .Model(LIQUID), at, size: small, turn: spin.then(kit.turn_about(turn.apply(kit.RIGHT), -lean + ripple)), color: potion_color(which), casts: false })
+    // it leans with the wagon but never turns away, so that its sign can always be read. Bone is warmer than its picture
+    let way = turn.apply(kit.AHEAD)
+    p.add(kit.Thing { shape: .Model(TOP + which), at, size: whole, turn: kit.turn_about(kit.UP, -kit.yaw_of(way)).then(turn), color: if which == 2 { kit.rgb(0xFFE4BE) } else { white } })
+    p.add(kit.Thing { shape: .Model(GLASS + which), at, size: whole, turn, color: white, casts: false })
+    let eyes = facing(p.camera.at.minus(at))
+    p.add(kit.Thing { shape: .Model(EMBER), at, size: small, turn: eyes, color: potion_color(which).mix(white, 0.05), casts: false })
+    p.add(kit.Thing { shape: .Model(SHINE), at, size: small, turn: eyes, color: white, casts: false })
+}
+/// The coloured light that falls through a bottle onto the table. `at`: the middle of its bulb.
+fn cast_light(mut p: kit.Picture, at: kit.Vec3, color: u32, much: f32) {
+    // light gathers before it is as far as the shadow
+    let far = 0.62 * at.y / p.sun.y
+    let place = kit.vec3(at.x - p.sun.x * far, 0.012, at.z - p.sun.z * far)
+    let turn = kit.turn_about(kit.UP, kit.yaw_of(p.sun.level()) + 1.5708)
+    p.add(kit.Thing { shape: .Model(CAUSTIC), at: place, size: SMALL, turn, color: potion_color(color), glow: much - 1.0, casts: false })
+}
+/// Turns something whose front is +z towards `way`, upright.
+fn facing(way: kit.Vec3) -> kit.Turn {
+    let w = way.unit_or(kit.vec3(0.0, 0.0, 1.0))
+    kit.turn_about(kit.RIGHT, -w.y.clamp(-1.0, 1.0).asin()).then(kit.turn_about(kit.UP, std.f32.atan2(w.x, w.z)))
+}

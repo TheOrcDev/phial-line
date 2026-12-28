@@ -1,0 +1,97 @@
+/// A potion that bursts: a flash, shards that jump over the table and come to rest, drops, a curl of magic that rises, a stain that dries, and
+/// the empty wagon that tips over and is gone in smoke. All of it is worked out from how long ago it was.
+namespace game
+
+/// So long one sees something of it, steps.
+const BURST_LASTS: u32 = 200
+
+/// A burst as the picture remembers it.
+@derive(Copy)
+struct Mark { at: kit.Vec3, way: kit.Vec3, color: u32, combo: u32, number: u32, many: u32, id: u32, when: u32 }
+
+fn burst(mut p: kit.Picture, m: Mark, age: f32) {
+    let color = potion_color(m.color)
+    let white = kit.rgb(0xFFFFFF)
+    let seed = m.id.to_u64() * 977 + m.when.to_u64()
+    let bulb = m.at.plus(kit.UP.times(RAIL + BULB))
+    let strong = 1.0 + 0.25 * (m.combo.to_f32() - 1.0).min(4.0)
+    // light of its colour, for a moment; one lamp for each row, or they would take the candles' places
+    if age < 0.30 {
+        let k = 1.0 - age / 0.30
+        p.sprite(kit.Sprite { at: bulb, tail: bulb, size: (1.1 + 3.0 * age) * strong, color: color.mix(white, 0.35), bright: 1.5 * k, fade: k * 0.8 })
+    }
+    if m.number == m.many / 2 && age < 0.7 { p.lamp(bulb.plus(kit.UP.times(0.5)), color.mix(white, 0.30), 5.0, 1.1 * strong * (1.0 - age / 0.7) * (1.0 - age / 0.7)) }
+    // drops
+    // in the first moment all of them lie on one spot and would shine like a neon light: they are seen once they have flown apart
+    if age > 0.07 {
+        p.burst(seed, "drops", bulb, age, kit.Burst { look: .Dust, count: 22, speed: 3.4 * strong, life: 0.75, size: 0.10, color, bright: 1.1, falls: 11.0, way: kit.vec3(0.0, 1.0, 0.15), spread: 0.75 })
+        p.burst(seed, "glitter", bulb, age, kit.Burst { look: .Spark, count: 14, speed: 4.6 * strong, life: 0.5, size: 0.035, color: color.mix(white, 0.6), bright: 3.0, falls: 6.0, spread: 0.95 })
+    }
+    shards(mut p, seed, bulb, color, age)
+    curl(mut p, seed, bulb, color, age, strong)
+    // the stain dries from its edge
+    if m.at.y < 0.03 && age < 3.2 {
+        let k = 1.0 - age / 3.2
+        let grow = (age * 7.0).min(1.0)
+        let r = kit.dice(seed, "stain")
+        let place = kit.vec3(m.at.x + r.range_f32(-0.12, 0.12), 0.014, m.at.z + 0.22 + r.range_f32(-0.08, 0.10))
+        p.add(kit.Thing { shape: .Model(CAUSTIC), at: place, size: SMALL.times((0.25 + 0.75 * k.sqrt()) * grow), turn: kit.turn_about(kit.UP, r.range_f32(0.0, 6.28)), color, glow: k * k - 1.0, casts: false })
+    }
+    // the wagon
+    if age < 0.55 {
+        let k = age / 0.55
+        let side = if m.id % 2 == 0 { 1.0f32 } else { -1.0 }
+        let turn = riding(m.way)
+        let tip = kit.turn_about(kit.AHEAD, side * 1.5 * k * k).then(turn)
+        let away = turn.apply(kit.vec3(side * 0.35 * k, 0.55 * k * (1.0 - k) * 2.0, 0.0))
+        let small = 1.0 - k * k * k
+        p.add(kit.Thing { shape: .Model(CRADLE), at: m.at.plus(kit.UP.times(RAIL)).plus(away), turn: tip, size: kit.vec3(small, small, small), color: white })
+    }
+    p.burst(seed, "puff", m.at.plus(kit.UP.times(0.25)), age - 0.28, kit.Burst { look: .Smoke, count: 5, speed: 0.5, life: 1.1, size: 0.30, color: color.mix(kit.rgb(0xD9D0C4), 0.72), bright: 0.8, falls: -0.25, spread: 0.7 })
+}
+
+/// Pieces of the bottle: they fly, hop once, and lie there until they have faded.
+priv fn shards(mut p: kit.Picture, seed: u64, from: kit.Vec3, color: kit.Color, age: f32) {
+    if age > 1.9 { return }
+    let r = kit.dice(seed, "shards")
+    for i in 0..9u32 {
+        let a = r.range_f32(0.0, 6.28)
+        let (quick, up, big) = (r.range_f32(0.7, 2.4), r.range_f32(1.6, 4.2), r.range_f32(0.8, 1.5))
+        let axis = kit.vec3(r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0)).unit_or(kit.UP)
+        let spin = r.range_f32(6.0, 15.0)
+        // when it first comes down on the table, and when after its hop
+        let fall = 14.0f32
+        let first = (up + (up * up + 2.0 * fall * from.y).max(0.0).sqrt()) / fall
+        let hop = up * 0.32
+        let rest = first + 2.0 * hop / fall
+        let t = age.min(rest)
+        let high = if t < first { from.y + up * t - 0.5 * fall * t * t } else { let u = t - first ; hop * u - 0.5 * fall * u * u }
+        let gone = (1.0 - (age - 1.3).max(0.0) / 0.6).clamp(0.0, 1.0)
+        let place = kit.vec3(from.x + a.cos() * quick * t, high.max(0.0) + 0.02, from.z + a.sin() * quick * t)
+        let turn = if age >= rest { kit.turn_about(kit.UP, a * 3.0) } else { kit.turn_about(axis, spin * (rest - t)).then(kit.turn_about(kit.UP, a * 3.0)) }
+        p.add(kit.Thing { shape: .Model(SHARD + i % 3), at: place, size: kit.vec3(big, big, big).times(gone.max(0.02)), turn, color: color.mix(kit.rgb(0xF4FBFF), 0.22), casts: false })
+    }
+}
+
+/// The magic that was in it: a wisp that winds upwards, wide and soft, thins out and is gone, with a few sparks in it.
+priv fn curl(mut p: kit.Picture, seed: u64, from: kit.Vec3, color: kit.Color, age: f32, strong: f32) {
+    // the last wisp starts 0.67 s after the first and lives 1.75 s
+    if age > 2.45 { return }
+    let r = kit.dice(seed, "curl")
+    let (a0, side, lean) = (r.range_f32(0.0, 6.28), if r.unit_f32() < 0.5 { 1.0f32 } else { -1.0 }, r.range_f32(-0.35, 0.35))
+    for i in 0..20u32 {
+        let own = kit.dice(seed + i.to_u64() * 31, "wisp")
+        // the first of them is at the top; the others follow on the same way, each a little beside it
+        let t = age - i.to_f32() * 0.035
+        if t <= 0.0 { break }
+        let k = (t / 1.75).min(1.0)
+        let wide = 0.05 + 0.34 * k
+        let a = a0 + side * t * (6.0 - 1.4 * t)
+        let off = kit.vec3(own.range_f32(-0.12, 0.12), own.range_f32(-0.10, 0.10), own.range_f32(-0.12, 0.12)).times(0.3 + k)
+        let place = from.plus(kit.vec3(a.cos() * wide + lean * k, 1.7 * strong * (1.0 - (1.0 - k) * (1.0 - k)), a.sin() * wide)).plus(off)
+        let left = (1.0 - k) * (1.0 - 0.6 * i.to_f32() / 20.0)
+        p.sprite(kit.Sprite { look: .Smoke, at: place, tail: place, size: 0.14 + 0.26 * k, color: color.mix(kit.rgb(0xFFFFFF), 0.30), bright: 1.4, fade: 0.26 * left * left, kind: own.unit_f32() })
+        p.sprite(kit.Sprite { at: place, tail: place, size: 0.20 + 0.16 * k, color, bright: 0.55, fade: 0.50 * left * left })
+        if i % 4 == 0 { let spark = place.plus(off) ; p.sprite(kit.Sprite { at: spark, tail: spark, size: 0.05, color: color.mix(kit.rgb(0xFFFFFF), 0.6), bright: 3.0, fade: left * (0.6 + 0.4 * (age * 23.0 + i.to_f32()).sin()) }) }
+    }
+}

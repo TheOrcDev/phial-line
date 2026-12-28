@@ -1,0 +1,569 @@
+namespace game
+
+const FAR: f32 = 1000.0
+
+/// A train that stands ready on open track, its last potion at `from`. `row`: its colours from the engine to the head.
+priv fn standing(row: [u32], from: f32) -> Train {
+    let cars: Vec<Potion> = []
+    for i in 0..row.len() { cars.push(Potion { id: i.to_u32(), color: row[i], at: from + GAP * i.to_f32() }) }
+    Train { cars, engine: from - GAP, pace: 0.3, opens: 0.0, opened: true, made: row.len().to_u32(), gone: [], met_at: [] }
+}
+priv fn colors_of(t: Train) -> Vec<u32> { [c.color for c in t.cars] }
+priv fn rolled(mut t: Train, steps: u32) { for _ in 0..steps { t.roll(FAR) } }
+/// Nothing overlaps, and everybody stands behind the one ahead.
+priv fn in_order(t: Train) -> bool {
+    for i in 0..t.cars.len() {
+        let before = if i == 0 { t.engine } else { t.cars[i - 1].at }
+        if t.cars[i].at - before < t.apart(i) - 0.001 { return false }
+    }
+    true
+}
+
+test "a new train has every potion once, never three alike in a row, and stands before the start" {
+    for seed in 0..40u64 { for n in 0..LEVELS {
+        let l = level(n)
+        let t = train(seed, l.count, l.colors, l.pairs, l.pace, 10.0)
+        assert t.cars.len() == l.count.to_u64() && in_order(t) && t.front() < 0.0
+        for i in 2..t.cars.len() { assert !(t.cars[i].color == t.cars[i - 1].color && t.cars[i].color == t.cars[i - 2].color) }
+        for c in 0..l.colors { assert t.has(c) }
+        for c in t.cars { assert c.color < l.colors }
+    } }
+}
+
+test "the engine pushes all of it, and nobody overtakes" {
+    let t = standing([0, 1, 2, 1], 2.0)
+    rolled(mut t, 600)
+    assert t.cars.len() == 4 && in_order(t)
+    // about ten seconds at 0.3 m/s; it needs a moment to get going
+    assert t.front() > 2.0 + 3.0 * GAP + 2.8 && t.front() < 2.0 + 3.0 * GAP + 3.05
+}
+
+test "a train hurries in and then slows down for good" {
+    let t = train(3, 40, 4, 0.4, 0.35, 12.0)
+    let steps = 0u32
+    while t.front() < 12.0 && steps < 3000 { t.roll(FAR) ; steps += 1 }
+    assert steps < 600
+    rolled(mut t, 120)
+    assert t.opened && t.speed < 0.36
+    // two seconds: slow, also right behind the opening
+    let was = t.front()
+    rolled(mut t, 60)
+    assert t.front() - was < 0.4
+}
+
+test "a potion is taken in without pushing anybody through another, and gets its whole place" {
+    for ahead in [false, true] {
+        let t = standing([0, 1, 2, 3], 2.0)
+        let id = t.take(1, ahead, 5)
+        assert colors_of(t) == (if ahead { [0, 1, 5, 2, 3] } else { [0, 5, 1, 2, 3] })
+        for _ in 0..20u32 { t.roll(FAR) ; assert in_order(t) }
+        let .Some(i) = t.number_of(id) else { assert false ; return }
+        assert t.cars[i].room == 1.0 && t.coupled(i) && t.coupled(i + 1)
+    }
+}
+test "one can be put before the last and ahead of the head" {
+    let t = standing([0, 1], 2.0)
+    let _ = t.take(0, false, 2)
+    let _ = t.take(2, true, 3)
+    rolled(mut t, 30)
+    assert colors_of(t) == [2, 0, 1, 3] && in_order(t)
+}
+
+test "three alike burst, two don't, and four count more" {
+    let two = standing([0, 1, 2], 2.0)
+    let _ = two.take(1, true, 1)
+    rolled(mut two, 30)
+    assert two.cars.len() == 4 && two.score == 0
+    let three = standing([0, 1, 1, 2], 2.0)
+    let _ = three.take(1, false, 1)
+    rolled(mut three, 30)
+    assert colors_of(three) == [0, 2] && three.score == 30
+    let four = standing([0, 1, 1, 1, 2], 2.0)
+    let _ = four.take(3, true, 1)
+    rolled(mut four, 30)
+    assert colors_of(four) == [0, 2] && four.score == 40
+}
+
+test "what bursts is told once, with its colour and its place" {
+    let t = standing([0, 1, 1, 2], 2.0)
+    let _ = t.take(2, true, 1)
+    let told = 0u64
+    for _ in 0..40u32 {
+        t.roll(FAR)
+        told += t.gone.len()
+        for g in t.gone { assert g.color == 1 && g.combo == 1 && !g.fell && g.at > 2.0 && g.at < 6.0 }
+    }
+    assert told == 3
+}
+
+test "the part ahead of a gap waits until the engine has pushed the rest up to it" {
+    let t = standing([0, 1, 1, 2], 2.0)
+    let _ = t.take(1, false, 1)
+    rolled(mut t, 12)
+    assert colors_of(t) == [0, 2]
+    let was = t.front()
+    rolled(mut t, 60)
+    assert t.front() == was && !t.coupled(1)
+    rolled(mut t, 900)
+    assert t.coupled(1) && t.front() > was
+}
+
+test "alike on both sides of a gap pull together, and burst again for twice as much" {
+    let t = standing([0, 2, 2, 1, 1, 2, 3], 2.0)
+    let _ = t.take(3, true, 1)
+    let most = 0u32
+    for _ in 0..240u32 {
+        t.roll(FAR)
+        assert in_order(t)
+        for g in t.gone { most = std.num.max(most, g.combo) }
+    }
+    assert colors_of(t) == [0, 3] && most == 2 && t.score == 30 + 60
+}
+test "two alike that meet and are too few stay side by side" {
+    let t = standing([0, 2, 1, 1, 2, 3], 2.0)
+    let _ = t.take(2, true, 1)
+    rolled(mut t, 240)
+    assert colors_of(t) == [0, 2, 2, 3] && t.coupled(2) && t.score == 30
+}
+test "a burst that wasn't drawn together begins to count from one again" {
+    let t = standing([2, 2, 1, 1, 2, 0, 3, 3, 0], 2.0)
+    let _ = t.take(3, true, 1)
+    rolled(mut t, 240)
+    assert t.combo == 2
+    let .Some(i) = t.cars.view_of().find_index { c => c.color == 3 } else { assert false ; return }
+    let _ = t.take(i, true, 3)
+    rolled(mut t, 30)
+    assert t.combo == 1
+}
+
+test "after its last part has burst the engine catches up, and doesn't ram the rest" {
+    let t = standing([1, 1, 2, 3], 2.0)
+    // a gap of seven metres
+    for k in 2..4u64 { t.cars[k].at += 7.0 }
+    let _ = t.take(0, true, 1)
+    let steps = 0u32
+    while !(t.cars.len() == 2 && t.coupled(0)) && steps < 2000 { t.roll(FAR) ; steps += 1 }
+    // at its own pace it would take half a minute
+    assert steps < 420
+    assert t.speed < 1.0
+}
+
+test "the deal gives only colours that are left, and those on open track first" {
+    let t = standing([0, 0, 1, 2], -2.0 * GAP)
+    for d in 0..60u32 { let c = t.deal(9, d) ; assert c == 1 || c == 2 }
+    for d in 0..60u32 { assert standing([4], -5.0).deal(9, d) == 4 }
+}
+
+test "a track is as long as it says, even, and smooth" {
+    for n in 0..LEVELS {
+        let l = level(n)
+        let t = l.track()
+        assert t.long > 28.0 && t.long < 70.0
+        for k in 1..t.places.len() { let d = t.places[k].far_from(t.places[k - 1]) ; assert d > GRAIN * 0.97 && d < GRAIN * 1.01 }
+        // from one cradle to the next it never turns by more than 40 degrees
+        let s = 0.0f32
+        while s < t.long - GAP { assert t.way(s).dot(t.way(s + GAP)) > 0.766 ; s += 0.1 }
+        assert t.at(0.0) == l.corners[0] && t.at(t.long + 5.0).far_from(l.corners[l.corners.len() - 1]) < 0.06
+    }
+}
+test "nothing touches the wand, and no two passes of a track touch each other" {
+    for n in 0..LEVELS {
+        let l = level(n)
+        let t = l.track()
+        let s = 0.0f32
+        while s < t.long {
+            assert t.at(s).minus(l.wand).level().length() > 1.3
+            let o = s + 3.0
+            while o < t.long { assert t.at(s).minus(t.at(o)).level().length() > 1.1 ; o += 0.2 }
+            s += 0.2
+        }
+    }
+}
+test "level 1 bridge is straight at z 2.7, level at y 0.42, ends at cauldron rim, and slopes stay under 20 degrees" {
+    // sin(20 deg) = 0.34202
+    let max_sin = 0.342f32
+    for n in 0..LEVELS {
+        let t = level(n).track()
+        for k in 1..t.places.len() {
+            let d = t.places[k].minus(t.places[k - 1])
+            let l = d.length()
+            assert l > 0.0 && d.y.abs() / l <= max_sin
+        }
+    }
+    let t = level(0).track()
+    let on_deck = 0u32
+    for p in t.places {
+        if p.z > 1.5 && p.x <= 1.6 && p.x >= -1.8 { assert (p.z - 2.7).abs() < 0.01 }
+        if p.z > 1.5 && p.x <= 0.7 && p.x >= -0.9 { assert (p.y - 0.42).abs() < 0.01 ; on_deck += 1 }
+    }
+    assert on_deck >= 30
+    // cauldron center near (-3.5, -1.1), radius 0.85
+    let end = t.at(t.long)
+    let center = end.plus(t.way(t.long).level().unit().times(0.85))
+    assert center.far_from(kit.vec3(-3.5, 0.0, -1.1)) < 0.12
+}
+
+test "a potion flies to where the wand points and is taken in" {
+    let r = round(0, 5)
+    while !r.train.opened { r.step() }
+    let had = r.train.cars.len()
+    let .Some(k) = r.train.cars.view_of().find_index { c => !r.track.is_hidden(c.at) } else { assert false ; return }
+    r.point(r.track.at(r.train.cars[k].at))
+    let color = r.now
+    assert r.throw() && !r.throw()
+    let steps = 0u32
+    while !r.shots.is_empty() && steps < 60 { r.step() ; steps += 1 }
+    assert r.landed.len() == 1 && r.train.cars.len() == had + 1 && r.missed == 0
+    let .Some(i) = r.train.number_of(r.landed[0].id) else { assert false ; return }
+    assert r.train.cars[i].color == color
+}
+test "a potion that hits nothing is gone and counts as missed" {
+    let r = round(0, 5)
+    // straight away from the first pass, before the train has come round
+    r.point(r.wand.plus(kit.vec3(0.0, 0.0, 5.0)))
+    assert r.throw()
+    for _ in 0..60u32 { r.step() }
+    assert r.shots.is_empty() && r.missed == 1 && r.landed.is_empty()
+}
+test "nothing under the books can be hit" {
+    let r = round(0, 5)
+    for c in mut r.train.cars { c.at = -20.0 }
+    let last = r.train.cars.len() - 1
+    r.train.cars[last].at = 1.0
+    r.point(r.track.at(1.0))
+    assert r.target().is_none()
+    r.train.cars[last].at = 6.0
+    r.point(r.track.at(6.0))
+    assert r.target().is_some()
+}
+test "a swap changes the two and costs no time" {
+    let r = round(1, 8)
+    r.now = 1
+    r.next = 3
+    assert r.swap() && r.now == 3 && r.next == 1 && r.wait == 0
+    r.next = 3
+    assert !r.swap()
+}
+
+test "left alone, every level is lost, and then all of it falls into the cauldron" {
+    for n in 0..LEVELS {
+        let r = round(n, 5)
+        let steps = 0u32
+        while r.end == .None && steps < 60 * 400 { r.step() ; steps += 1 }
+        assert r.end == .Lost
+        // there is time to do something: more than a minute
+        assert steps > 60 * 60
+        let fell = 0u64
+        for _ in 0..60 * 20u32 { r.step() ; for g in r.train.gone { if g.fell { fell += 1 } } }
+        assert r.train.cars.is_empty() && fell == level(n).count.to_u64()
+        assert !r.throw()
+    }
+}
+test "a simple player wins every level, and the same seed gives the same round" {
+    for n in 0..LEVELS {
+        let ends: Vec<(u32, u32)> = []
+        for _ in 0..2u32 {
+            let r = round(n, 11)
+            while r.end == .None && r.ticks < 60 * 600 {
+                if r.ticks % 24 == 0 && r.ready() && r.train.opened {
+                    let (at, swap) = r.advice()
+                    if swap { let _ = r.swap() }
+                    r.point(at)
+                    let _ = r.throw()
+                }
+                r.step()
+            }
+            assert r.end == .Won && r.train.cars.is_empty()
+            ends.push((r.ticks, r.train.score))
+        }
+        assert ends[0] == ends[1]
+    }
+}
+
+test "each potion keeps its own signed speed: pushed, waiting, and pulled back" {
+    // Waiting part ahead of an unmatching gap has speed 0 while the engine pushes the back part.
+    let w = standing([0, 1, 1, 2], 2.0)
+    let _ = w.take(1, false, 1)
+    rolled(mut w, 12)
+    assert colors_of(w) == [0, 2]
+    rolled(mut w, 10)
+    assert w.cars[0].speed > 0.1 && w.cars[1].speed == 0.0
+
+    // Pulled part ahead of a matching gap has negative speed and records where the two parts met.
+    let p = standing([0, 2, 2, 1, 1, 2, 3], 2.0)
+    let _ = p.take(3, true, 1)
+    let saw_neg = false
+    let met_count = 0u64
+    for _ in 0..120u32 {
+        p.roll(FAR)
+        for c in p.cars { if c.speed < -1.0 { saw_neg = true } }
+        met_count += p.met_at.len()
+    }
+    assert saw_neg && met_count == 1
+}
+
+test "a triple chain combo pulls together with a snap and scores 1x, 2x, 3x" {
+    let t = standing([0, 3, 3, 2, 2, 1, 1, 2, 3, 4], 2.0)
+    let _ = t.take(5, true, 1)
+    let most = 0u32
+    let steps = 0u32
+    while t.cars.len() > 2 && steps < 180 {
+        t.roll(FAR)
+        assert in_order(t)
+        for g in t.gone { most = std.num.max(most, g.combo) }
+        steps += 1
+    }
+    assert t.cars.len() == 2
+    assert colors_of(t) == [0, 4]
+    assert most == 3
+    assert t.score == 30 + 60 + 90
+    assert steps < 90
+}
+
+test "push closing the last millimetres of a matching gap still bursts" {
+    let t = standing([0, 2, 2, 2, 4], 2.0)
+    // open a tiny gap just over LOOSE (0.02) so push alone closes it in one step
+    t.cars[3].at += 0.022
+    t.cars[4].at += 0.022
+    t.speed = 0.3
+    rolled(mut t, 5)
+    assert colors_of(t) == [0, 4] && t.score == 30
+}
+
+test "a missed shot reports the edge place where it left the table and its own colour" {
+    let r = round(0, 5)
+    r.now = 3
+    r.point(r.wand.plus(kit.vec3(0.0, 0.0, 5.0)))
+    assert r.throw()
+    let found = false
+    for _ in 0..60u32 {
+        r.step()
+        for (at, col) in r.missed_now {
+            assert col == 3 && (at.x.abs() > 9.0 || at.z.abs() > 7.0)
+            found = true
+        }
+    }
+    assert found
+}
+
+priv fn step_flow(mut f: Flow, held: [u32], before: u32, px: f32, py: f32) -> u32 {
+    let now = kit.holding(held)
+    f.step(kit.Input { now: kit.Moves { held: now, point_x: px, point_y: py }, before })
+    now
+}
+
+test "title level marks choose open levels, refuse locked ones, and clicking to begin never throws" {
+    let f = flow(7)
+    let b = 0u32
+    // clicking locked level 2 mark refuses and stays on title
+    let (m1x, m1y) = level_mark(1)
+    b = step_flow(mut f, [THROW_IT], b, m1x, m1y)
+    assert f.phase == .Title && f.choice == 0 && (f.events.any { e => e is .Refused })
+    b = step_flow(mut f, [], b, m1x, m1y)
+    // unlock level 2 and click its mark: chooses level 2 without starting yet
+    f.open = 2
+    b = step_flow(mut f, [THROW_IT], b, m1x, m1y)
+    assert f.phase == .Title && f.choice == 1 && (f.events.any { e => e is .Chose })
+    b = step_flow(mut f, [], b, m1x, m1y)
+    // click outside marks begins level 2, and does NOT throw on that click
+    b = step_flow(mut f, [THROW_IT], b, 0.0, 0.0)
+    assert f.phase == .Playing && f.round.level == 1 && f.round.thrown == 0 && (f.events.any { e => e is .Began })
+    // holding the button into the next step still does not throw
+    let _ = step_flow(mut f, [THROW_IT], b, 0.0, 0.0)
+    assert f.round.thrown == 0
+}
+
+test "pause freezes since and tick, and resuming by click does not throw" {
+    let f = flow(7)
+    let b = step_flow(mut f, [THROW_IT], 0, 0.0, 0.0)
+    b = step_flow(mut f, [], b, 0.0, 0.0)
+    for _ in 0..10u32 { b = step_flow(mut f, [], b, 0.0, 0.0) }
+    let (was_since, was_tick) = (f.since, f.round.ticks)
+    b = step_flow(mut f, [PAUSE], b, 0.0, 0.0)
+    assert f.phase == .Paused
+    b = step_flow(mut f, [], b, 0.0, 0.0)
+    for _ in 0..20u32 { b = step_flow(mut f, [], b, 0.0, 0.0) }
+    assert f.since == was_since && f.round.ticks == was_tick
+    // clicking to resume does not throw
+    b = step_flow(mut f, [THROW_IT], b, 0.0, 0.0)
+    assert f.phase == .Playing && f.round.thrown == 0
+    let _ = step_flow(mut f, [], b, 0.0, 0.0)
+    assert f.round.ticks == was_tick + 1
+}
+
+test "keys turn the wand and the mouse does not pull it back until it moves" {
+    let f = flow(7)
+    let b = step_flow(mut f, [THROW_IT], 0, 0.0, 0.0)
+    b = step_flow(mut f, [], b, 0.0, 0.0)
+    // move mouse right so mouse aiming is active
+    b = step_flow(mut f, [], b, 0.5, 0.0)
+    let mouse_yaw = kit.yaw_of(f.round.aim)
+    // turn left with keys while mouse stays at (0.5, 0.0)
+    for _ in 0..15u32 { b = step_flow(mut f, [LEFT], b, 0.5, 0.0) }
+    let key_yaw = kit.yaw_of(f.round.aim)
+    assert (key_yaw - mouse_yaw).abs() > 0.3
+    // release keys with mouse still at (0.5, 0.0): wand must stay where keys left it
+    for _ in 0..10u32 { b = step_flow(mut f, [], b, 0.5, 0.0) }
+    assert (kit.yaw_of(f.round.aim) - key_yaw).abs() < 0.001
+    // now move mouse slightly: mouse aiming takes over again
+    let _ = step_flow(mut f, [], b, 0.51, 0.0)
+    assert (kit.yaw_of(f.round.aim) - mouse_yaw).abs() < 0.05
+}
+
+test "throw answers on the same step and buffers an early click up to 8 steps" {
+    let f = flow(7)
+    let b = step_flow(mut f, [THROW_IT], 0, 0.0, 0.0)
+    b = step_flow(mut f, [], b, 0.0, 0.0)
+    // throw answered in the very same step
+    b = step_flow(mut f, [THROW_IT], b, 0.0, 0.0)
+    assert f.round.thrown == 1 && f.round.shots.len() == 1 && (f.events.any { e => e is .Threw { .. } })
+    b = step_flow(mut f, [], b, 0.0, 0.0)
+    // wait until 5 steps before reload ends (RELOAD=14, 1 step elapsed inside throw step + 1 step = wait is 12 -> step 7 more -> wait is 5)
+    for _ in 0..7u32 { b = step_flow(mut f, [], b, 0.0, 0.0) }
+    assert !f.round.ready()
+    // click early (within 8-step buffer) and release
+    b = step_flow(mut f, [THROW_IT], b, 0.0, 0.0)
+    assert f.round.thrown == 1
+    b = step_flow(mut f, [], b, 0.0, 0.0)
+    // within 6 steps the buffered throw fires automatically
+    for _ in 0..6u32 { b = step_flow(mut f, [], b, 0.0, 0.0) }
+    assert f.round.thrown == 2
+}
+
+test "winning updates best and open, advances to next level, and restart replays the level" {
+    let f = flow(7)
+    let b = step_flow(mut f, [THROW_IT], 0, 0.0, 0.0)
+    b = step_flow(mut f, [], b, 0.0, 0.0)
+    // clear train manually to simulate winning with score
+    f.round.train.score = 120
+    f.round.train.cars.clear()
+    b = step_flow(mut f, [], b, 0.0, 0.0)
+    assert f.phase == .Won && f.open == 2 && f.best[0] == 120 && (f.events.any { e => e is .Won })
+    // stray click during grace does not skip Won
+    b = step_flow(mut f, [THROW_IT], b, 0.0, 0.0)
+    assert f.phase == .Won
+    b = step_flow(mut f, [], b, 0.0, 0.0)
+    for _ in 0..22u32 { b = step_flow(mut f, [], b, 0.0, 0.0) }
+    // click after grace advances to level 2
+    b = step_flow(mut f, [THROW_IT], b, 0.0, 0.0)
+    assert f.phase == .Playing && f.round.level == 1 && f.round.thrown == 0
+    b = step_flow(mut f, [], b, 0.0, 0.0)
+    // KeyR restarts level 2 cleanly
+    let _ = step_flow(mut f, [AGAIN], b, 0.0, 0.0)
+    assert f.phase == .Playing && f.round.level == 1 && f.since == 0 && f.round.ticks == 0
+}
+
+test "two tries give different trains, while two identical runs match to the bit" {
+    // Two tries in one session (via KeyR) deal different trains
+    let f = flow(1)
+    let b = step_flow(mut f, [], 0, 0.0, 0.0)
+    b = step_flow(mut f, [THROW_IT], b, 0.0, 0.0)
+    let first = colors_of(f.round.train)
+    b = step_flow(mut f, [], b, 0.0, 0.0)
+    let _ = step_flow(mut f, [AGAIN], b, 0.0, 0.0)
+    let second = colors_of(f.round.train)
+    assert first != second
+
+    // Clicking title at two different moments deals different trains, while identical runs match
+    let a = flow(1)
+    let c = flow(1)
+    let ba = 0u32
+    let bc = 0u32
+    for _ in 0..5u32 { ba = step_flow(mut a, [], ba, 0.0, 0.0) ; bc = step_flow(mut c, [], bc, 0.0, 0.0) }
+    let _ = step_flow(mut a, [THROW_IT], ba, 0.0, 0.0)
+    let _ = step_flow(mut c, [THROW_IT], bc, 0.0, 0.0)
+    assert colors_of(a.round.train) == colors_of(c.round.train)
+
+    let d = flow(1)
+    let bd = 0u32
+    for _ in 0..40u32 { bd = step_flow(mut d, [], bd, 0.0, 0.0) }
+    let _ = step_flow(mut d, [THROW_IT], bd, 0.0, 0.0)
+    assert colors_of(a.round.train) != colors_of(d.round.train)
+}
+
+test "200 random shots into a closed train stay in order on all three levels" {
+    for lv in 0..LEVELS {
+        let dice = kit.dice(99 + lv.to_u64(), "stress200")
+        let r = round(lv, 31 + lv.to_u64())
+        while !r.train.opened { r.step() ; assert in_order(r.train) }
+        let fired = 0u32
+        let round_n = 0u64
+        while fired < 200 {
+            if r.end != .None || r.train.cars.len() < 4 {
+                round_n += 1
+                r = round(lv, 100 + lv.to_u64() * 37 + round_n)
+                while !r.train.opened { r.step() ; assert in_order(r.train) }
+            }
+            if r.ready() {
+                // pick a random visible car on the closed train and aim near it with slight angular jitter
+                let visible: Vec<u64> = []
+                for i in 0..r.train.cars.len() { if !r.track.is_hidden(r.train.cars[i].at) { visible.push(i) } }
+                if !visible.is_empty() {
+                    let pick = visible[dice.below(visible.len())]
+                    let target = r.track.at(r.train.cars[pick].at)
+                    r.point(target)
+                    r.turn(dice.range_f32(-0.08, 0.08))
+                    if dice.below(4) == 0 { let _ = r.swap() }
+                    if r.throw() { fired += 1 }
+                }
+            }
+            r.step()
+            assert in_order(r.train)
+        }
+        // finish all in-flight shots and squeezes cleanly
+        for _ in 0..60u32 { r.step() ; assert in_order(r.train) }
+    }
+}
+
+test "every tunnel's hidden span ends within 0.35 m of its arch" {
+    // Fixed tunnel arch places on the table (matching show.blood)
+    let books_l1 = kit.vec3(-5.5, 0.0, -3.1)
+    let flap_l2 = kit.vec3(6.9, 0.0, -4.6)
+    let books_l3 = kit.vec3(-4.95, 0.0, 3.7)
+    let chest_in = kit.vec3(2.4, 0.0, -4.7)
+    let chest_out = kit.vec3(-0.4, 0.0, -4.7)
+
+    let t0 = level(0).track()
+    assert t0.hidden.len() == 1
+    assert t0.at(t0.hidden[0].1).level().far_from(books_l1) <= 0.35
+
+    let t1 = level(1).track()
+    assert t1.hidden.len() == 1
+    assert t1.at(t1.hidden[0].1).level().far_from(flap_l2) <= 0.35
+
+    let t2 = level(2).track()
+    assert t2.hidden.len() == 2
+    assert t2.at(t2.hidden[0].1).level().far_from(books_l3) <= 0.35
+    assert t2.at(t2.hidden[1].0).level().far_from(chest_in) <= 0.35
+    assert t2.at(t2.hidden[1].1).level().far_from(chest_out) <= 0.35
+}
+
+test "nothing inside the chest can be hit, while a row reaching into the chest bursts whole and pulls cleanly" {
+    let r = round(2, 7)
+    // Place a small train straddling the chest exit (24.9 m):
+    // [0 (hidden), 2 (hidden), 2 (hidden), 1 (hidden), 1 (visible just outside), 2 (visible), 3 (visible)]
+    let row: [u32; 7] = [0, 2, 2, 1, 1, 2, 3]
+    let cars: Vec<Potion> = []
+    let base = 22.3f32
+    for i in 0..row.len() { cars.push(Potion { id: i.to_u32(), color: row[i], at: base + GAP * i.to_f32() }) }
+    r.train = Train { cars, engine: base - GAP, pace: 0.0, opens: 0.0, opened: true, made: 7, gone: [], met_at: [] }
+    // Verify car 3 (at 24.46) is hidden inside the chest, and car 4 (at 25.18) is visible just outside
+    assert r.track.is_hidden(r.train.cars[3].at) && !r.track.is_hidden(r.train.cars[4].at)
+
+    // Aiming straight at a potion deep inside the chest (car 1 at 23.02) cannot target it
+    r.point(r.track.at(r.train.cars[1].at))
+    assert r.target().is_none()
+
+    // Shoot colour 1 into visible car 4 just outside the chest:
+    // car 3 (hidden) + car 4 (visible) + shot all burst together, then hidden [2, 2] pulls visible [2] for a 2x combo!
+    r.now = 1
+    r.point(r.track.at(r.train.cars[4].at))
+    assert r.throw()
+    let most = 0u32
+    for _ in 0..120u32 {
+        r.step()
+        assert in_order(r.train)
+        for g in r.train.gone { most = std.num.max(most, g.combo) }
+    }
+    assert colors_of(r.train) == [0, 3] && most == 2 && r.train.score == 30 + 60
+}
