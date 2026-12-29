@@ -6,7 +6,7 @@ A train of potion bottles rolls over a wizard's desk towards the cauldron. Throw
 
 **[Play it in your browser](https://phial-line-f8921b122f.vercel.app)**
 
-The Phial Line is a small 3D game made with [ORC BLOOD](https://github.com/TheOrcDev/orc-blood), an open-source game engine for coding agents ([orcblood.dev](https://www.orcblood.dev)). This is its whole source: take it apart, change it, or make another game out of it.
+The Phial Line is a 3D game made with [ORC BLOOD](https://github.com/TheOrcDev/orc-blood), an open-source game engine for coding agents ([orcblood.dev](https://www.orcblood.dev)). This is its whole source: take it apart, change it, or make another game out of it.
 
 ## Keys
 | Key | What it does |
