@@ -23,13 +23,14 @@ The Phial Line is a 3D game made with [ORC BLOOD](https://github.com/TheOrcDev/o
 You need a computer with a keyboard and a current Chrome, Edge or Brave. There is no version for phones yet.
 
 ## Run it from the source
-You need Linux on x86-64, a Mac with Apple silicon, or Windows 10 or 11 on x86-64, with Node 22 or newer and Git. First the engine's command, `orc` of ORC BLOOD 0.1.1, which also runs games with an older engine:
+You need Linux on x86-64, a Mac with Apple silicon, or Windows 10 or 11 on x86-64, with Node 22 or newer and Git. First the engine's command, `orc`:
 
 ```sh
-git clone --branch v0.1.1 https://github.com/TheOrcDev/orc-blood
+git clone https://github.com/TheOrcDev/orc-blood
 cd orc-blood
+git checkout -q v0.12.0          # the released version 0.12.0
 npm install -g ./cli             # makes the command `orc`; keep this folder
-orc doctor --install             # fetches the tools, about 470 MB (Windows: 940 MB)
+orc doctor --install             # fetches the tools, about 480 MB (Windows: 950 MB)
 cd ..
 ```
 
@@ -58,7 +59,7 @@ The scripts for the models, sounds and music are not in this repository.
 
 The game aims exactly only in a picture of 16:9. So the page online is a frame of that shape, [page/index.html](page/index.html), with what `orc publish` writes in a folder `game/` beside it. With `orc open` you see the game without the frame: give the window about that shape.
 
-The copy of the engine in `engine/` lies between ORC BLOOD 0.1.0 and 0.1.1: it is commit [153a45a](https://github.com/TheOrcDev/orc-blood/commit/153a45a4f59e3dfc2f032210489fc06598785d46), unchanged, the one that the game online was built with.
+The copy of the engine in `engine/` is ORC BLOOD 0.12.0, unchanged, the one that the game online was built with.
 
 ## Licence
 The Phial Line is under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), as you like. A few parts of the engine are taken from others and keep their own licence: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Who made what is in [CREDITS.md](CREDITS.md).

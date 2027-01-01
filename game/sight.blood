@@ -50,6 +50,12 @@ priv fn line(mut p: kit.Picture, corner: kit.Corner, x: f32, y: f32, size: f32, 
     for (a, b) in [(0.035f32, 0.05f32), (-0.03, 0.03)] { p.words.text(corner, x + a * size, y + b * size * (if corner == .BottomLeft || corner == .Bottom || corner == .BottomRight { -1.0 } else { 1.0 }), size, dark, text) }
     p.words.text(corner, x, y, size, color, text)
 }
+/// What a click does, at the lower edge with its middle at `x`; `letters`: how wide it is, in heights of a letter.
+/// It hangs on the right edge: the page lets a player make the letters up to half as large again, and then it grows to the left and
+/// upwards, where there is room, instead of breaking into lines that leave the picture.
+priv fn below(mut p: kit.Picture, x: f32, letters: f32, color: kit.Color, text: str) {
+    line(mut p, .BottomRight, 50.0 * 16.0 / 9.0 - x - letters * 5.2 * 0.5, 2.4, 5.2, color, text)
+}
 /// The mouse has -1 to 1 across a picture of 16:9.
 priv fn mouse_place(x: f32, y: f32) -> (f32, f32) { (x * 50.0 * 16.0 / 9.0, -y * 50.0) }
 
@@ -60,19 +66,19 @@ fn Study.words(v: Study, s: Scene, mut p: kit.Picture) {
         .Title => {
             let (x, _) = mouse_place(0.47, 0.0)
             // the name stands on the shelf behind (room.blood), in brass; the page itself is called by it as well
-            line(mut p, .Middle, x, 45.8, 5.0, pale.mix(gold, 0.5 + 0.5 * (p.time * 2.4).sin()), "Click to begin")
+            line(mut p, .Middle, x, 45.1, 5.0, pale.mix(gold, 0.5 + 0.5 * (p.time * 2.4).sin()), "Click to begin")
             marks(mut p, s)
         }
         .Playing => {
             line(mut p, .TopLeft, 3.5, 3.0, 6.5, pale, "${s.score}")
-            if s.best > s.score { line(mut p, .TopLeft, 3.7, 10.5, 4.0, pale.faded(0.6), "best ${s.best}") }
+            if s.best > s.score { line(mut p, .TopLeft, 3.7, 11.6, 4.0, pale.faded(0.6), "best ${s.best}") }
             corks(mut p, s)
             if s.tick > 90 && s.tick < 330 {
                 let k = ((s.tick - 90).to_f32() / 30.0).min((330 - s.tick).to_f32() / 45.0).clamp(0.0, 1.0)
                 line(mut p, .Top, 0.0, 4.0, 5.5, pale.faded(k), level(s.level).name)
             }
             // only until it has been understood
-            if s.level == 0 && s.score == 0 && s.tick > 260 { line(mut p, .Bottom, -23.0, 3.2, 3.8, kit.rgb(0xE6CFA4).faded(((s.tick - 260).to_f32() / 40.0).min(1.0) * 0.95), "Three alike burst.   Click throws, right click swaps.") }
+            if s.level == 0 && s.score == 0 && s.tick > 260 { line(mut p, .Bottom, -23.0, 3.2, 3.7, kit.rgb(0xE6CFA4).faded(((s.tick - 260).to_f32() / 40.0).min(1.0) * 0.95), "Three alike burst.   Click throws, right click swaps.") }
             v.points(s, mut p)
         }
         .Paused => {
@@ -85,17 +91,17 @@ fn Study.words(v: Study, s: Scene, mut p: kit.Picture) {
             let more = pale.mix(gold, 0.5 + 0.5 * (p.time * 2.4).sin()).faded(k)
             let next = if s.level + 1 < LEVELS { "Click for ${level(s.level + 1).name}" } else { "Click to play again" }
             // each table is free elsewhere: score, and what a click does
-            let (sx, sy, y): (f32, f32, f32) = if s.level == 0 { (x, 29.0f32, 45.0f32) } else if s.level == 1 { (-4.0f32, 22.5f32, 32.0f32) } else { (x - 30.0, 45.0f32, 45.0f32) }
+            let (sx, sy, y): (f32, f32, f32) = if s.level == 0 { (x, 29.0f32, 45.0f32) } else if s.level == 1 { (-4.0f32, 22.5f32, 32.0f32) } else { (x - 54.0, 45.0f32, 45.0f32) }
             line(mut p, .Middle, sx, sy, if s.level == 2 { 7.0f32 } else { 9.0 }, gold.faded(k), "${s.score}")
-            if s.score < s.best && s.level == 0 { line(mut p, .Middle, x, 37.0, 4.4, pale.faded(k * 0.8), "best ${s.best}") }
-            line(mut p, .Middle, if s.level == 1 { sx } else { x }, y, 5.2, more, next)
+            if s.score < s.best && s.level == 0 { line(mut p, .Middle, x, 36.6, 4.4, pale.faded(k * 0.8), "best ${s.best}") }
+            if s.level == 1 { line(mut p, .Middle, sx, y, 5.2, more, next) } else { below(mut p, x, if s.level == 0 { 11.0 } else { 7.2 }, more, next) }
         }
         .Lost => {
             let k = ((now - 1.4) / 0.8).clamp(0.0, 1.0)
             if k == 0.0 { return }
             let (x, _) = mouse_place(0.47, 0.0)
             line(mut p, .Middle, x, 31.0, 5.6, pale.faded(k * 0.9), "${s.score} points")
-            line(mut p, .Middle, x, 45.0, 5.2, pale.mix(gold, 0.5 + 0.5 * (p.time * 2.4).sin()).faded(k), "Click to try again")
+            below(mut p, x, 6.6, pale.mix(gold, 0.5 + 0.5 * (p.time * 2.4).sin()).faded(k), "Click to try again")
         }
     }
 }
@@ -112,7 +118,7 @@ priv fn marks(mut p: kit.Picture, s: Scene) {
         p.words.text(.Middle, x, y, if chosen { 5.6 } else { 4.6 }, pale.faded(if open { 1.0 } else { 0.55 }), "${n + 1}")
     }
     let (x, y) = mouse_place(level_mark(1).0, level_mark(1).1)
-    line(mut p, .Middle, x, y + 7.6, 4.0, pale.faded(0.9), level(s.choice).name)
+    line(mut p, .Middle, x, y + 7.25, 3.8, pale.faded(0.9), level(s.choice).name)
 }
 /// What is left of the train, as a row of corks: the lit ones are still on the rails.
 priv fn corks(mut p: kit.Picture, s: Scene) {
@@ -135,8 +141,13 @@ priv fn Study.points(v: Study, s: Scene, mut p: kit.Picture) {
             let k = (age * 9.0).min(1.0)
             let size = (5.0 + 1.6 * (m.combo.to_f32() - 1.0).min(4.0)) * (0.6 + 0.4 * k)
             let fade = ((1.3 - age) * 2.5).min(1.0)
-            // never cut by the picture's upper edge
-            line(mut p, .Middle, at.0, at.1.max(-45.0), size, potion_color(m.color).mix(kit.rgb(0xFFFFFF), 0.62).faded(fade), if m.combo > 1 { "${10 * m.many * m.combo}  x${m.combo}" } else { "${10 * m.many}" })
+            let text = if m.combo > 1 { "${10 * m.many * m.combo}  x${m.combo}" } else { "${10 * m.many}" }
+            // never cut by the picture's edges, not with letters half as large again either: on the right half it hangs on the right
+            // edge, for the page breaks a line that has no room to its right
+            let (wide, high) = (size * 0.41 * text.len().to_f32(), size * 0.6)
+            let (x, y) = (at.0.max(wide - 88.0).min(88.0 - wide), at.1.max(-45.0).max(high - 50.0))
+            let color = potion_color(m.color).mix(kit.rgb(0xFFFFFF), 0.62).faded(fade)
+            if x > 0.0 { line(mut p, .TopRight, 50.0 * 16.0 / 9.0 - x - wide * (if m.combo > 1 { 0.47 } else { 0.6 }), 50.0 + y - size * 0.5, size, color, text) } else { line(mut p, .Middle, x, y, size, color, text) }
         }
     }
 }

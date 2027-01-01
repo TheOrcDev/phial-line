@@ -4,10 +4,11 @@
 import { Model, loft, ball, lathe, noise, billows, clamp, ease, blend, hex } from './sculpt.mjs';
 const { abs, floor } = Math;
 const STONE = hex(0xb9ae98), DARK = hex(0x4c4336), MOSS = hex(0x55622f), PALE = hex(0xd8cfba), BRASS = hex(0xd9a04a), OLD = hex(0x5a3f22), GREEN = hex(0x4d8272);
-/** What a place on the stone looks like: colour, roughness, metal, relief in metres. `cut`: how deep it is carved there. */
+/** What a place on the stone looks like: colour, roughness, metal, relief in metres. `cut`: how deep it is carved there.
+ *  Cracks are thin and only in some places: wide ones everywhere look like the borders on a map. */
 const stone = (p, n, cut = 0) => {
   const big = billows(p[0] * 5, p[1] * 5, p[2] * 5, 4), fine = noise(p[0] * 160, p[1] * 160, p[2] * 160), grit = noise(p[0] * 420, p[1] * 420, p[2] * 420);
-  const crack = 1 - ease(0, 0.022, abs(billows(p[0] * 4 + 3, p[1] * 3, p[2] * 4, 4) - 0.5)), pit = ease(0.72, 0.82, noise(p[0] * 70, p[1] * 70, p[2] * 70));
+  const crack = (1 - ease(0, 0.009, abs(billows(p[0] * 4 + 3, p[1] * 3, p[2] * 4, 4) - 0.5))) * ease(0.5, 0.62, billows(p[0] * 3 + 9, p[1] * 3, p[2] * 3, 2)), pit = ease(0.72, 0.82, noise(p[0] * 70, p[1] * 70, p[2] * 70));
   const streak = ease(0.55, 0.8, billows(p[0] * 14, p[1] * 1.2, p[2] * 14, 3)) * (1 - abs(n[1])), moss = ease(0.35, 0.8, n[1] + (big - 0.5) * 1.6) * ease(0.42, 0.6, big);
   let c = blend(STONE, PALE, ease(0.4, 0.7, big)); c = blend(c, DARK, clamp(cut * 0.75 + crack * 0.7 + pit * 0.5 + streak * 0.45)); c = blend(c, MOSS, moss * 0.85);
   return { c: c.map((v) => v * (0.88 + 0.24 * fine)), r: 0.82 + 0.14 * fine, m: 0, h: (big - 0.5) * 0.018 + fine * 0.0016 + grit * 0.0008 - crack * 0.007 - pit * 0.004 - cut * 0.014, o: 1 - 0.5 * crack - 0.3 * cut };
